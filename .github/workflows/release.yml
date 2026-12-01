@@ -1,0 +1,65 @@
+name: Release
+
+# Builds WowTiler.exe exactly as build.bat does and publishes it as a GitHub
+# release, with WowTiler.exe and WowTiler-<version>.zip attached, whenever a
+# push brings a version in WowTiler.cs that has no release yet. The app's own
+# update check reads the newest release.
+
+on:
+  push:
+    branches: [main]
+    paths: ['WowTiler.cs', 'README.txt', 'CHANGELOG.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        id: ver
+        shell: pwsh
+        run: |
+          $m = Select-String -Path WowTiler.cs -Pattern 'public const string Version = "([0-9.]+)"' | Select-Object -First 1
+          if (-not $m) { throw 'No version line in WowTiler.cs' }
+          $v = $m.Matches[0].Groups[1].Value
+          "v=$v" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -eq 0) { "todo=no" >> $env:GITHUB_OUTPUT; Write-Host "v$v is already released: nothing to do." }
+          else { "todo=yes" >> $env:GITHUB_OUTPUT; Write-Host "Releasing v$v." }
+          exit 0
+
+      - name: Build
+        if: steps.ver.outputs.todo == 'yes'
+        shell: cmd
+        run: |
+          set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          "%CSC%" /nologo /target:winexe /optimize+ /platform:anycpu /out:WowTiler.exe /win32icon:WowTiler.ico /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll WowTiler.cs
+
+      - name: Package and publish
+        if: steps.ver.outputs.todo == 'yes'
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.v }}'
+          if (-not (Test-Path WowTiler.exe)) { throw 'The build made no WowTiler.exe' }
+          Compress-Archive -Path WowTiler.exe, README.txt -DestinationPath "WowTiler-$v.zip"
+          # the notes: the top block of CHANGELOG.md, which must be this version's
+          $lines = Get-Content CHANGELOG.md
+          $first = $lines | Where-Object { $_ -match '^# ' } | Select-Object -First 1
+          if ($first -ne "# WowTiler $v") { throw "CHANGELOG.md starts with '$first', not '# WowTiler $v'" }
+          $notes = @(); $inside = $false
+          foreach ($l in $lines) {
+            if ($l -match '^# ') { if ($inside) { break }; $inside = $true; continue }
+            if ($inside) { $notes += $l }
+          }
+          $notes += '', '---', '', 'A tiny Windows app that auto-tiles your World of Warcraft clients. I made it because I hate resizing clients by hand.', ''
+          $notes += "**Setup:** download ``WowTiler-$v.zip``, unzip into its own folder and run WowTiler.exe."
+          $notes | Set-Content notes.md -Encoding utf8
+          gh release create "v$v" WowTiler.exe "WowTiler-$v.zip" --title "WowTiler $v" --notes-file notes.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
