@@ -1,4 +1,4 @@
-WoW Window Tiler 1.5
+WoW Window Tiler 1.6
 ====================
 
 Tiles your World of Warcraft clients on one monitor (or two) - 16:9, ultrawide
@@ -88,6 +88,12 @@ double-click one to make it the main.
   Customize layout    under the preview. Drag and resize the slots yourself,
                       add or delete slots; the first N slots are the mains.
                       Click "Done editing" when you are happy.
+  Use windows as they are
+                      Put your real WoW windows wherever you like on the desktop
+                      (next to each other, overlapping, on any monitor), then
+                      press this. That arrangement becomes the custom layout.
+                      While editing, double-click a slot to make it a main slot
+                      or an ordinary one.
   Back to automatic   drops the custom layout and lets the tiler work it out
                       again.
 

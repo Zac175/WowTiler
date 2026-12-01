@@ -729,10 +729,12 @@ namespace WowTiler
         public event IndexPair SwapRequested;
         public event IndexOne MainRequested;
         public event IndexOne DeleteRequested;
+        public event IndexOne SlotMainToggled;      // edit mode: double-click = this slot is a main slot / is not
         public event EventHandler SlotsChanged;
 
-        static readonly Color Accent = Color.FromArgb(235, 185, 60), Field = Color.FromArgb(60, 66, 86), Bg = Color.FromArgb(24, 26, 34);
-        static readonly Color Line = Color.FromArgb(80, 86, 104), Fg = Color.FromArgb(226, 229, 238), Muted = Color.FromArgb(140, 146, 165);
+        // (the house look, as MultiLauncher and ZacUI wear it: flat neutral greys, gold for the main)
+        static readonly Color Accent = Color.FromArgb(217, 166, 64), Field = Color.FromArgb(55, 55, 55), Bg = Color.FromArgb(24, 24, 24);
+        static readonly Color Line = Color.FromArgb(77, 77, 77), Fg = Color.FromArgb(230, 230, 230), Muted = Color.FromArgb(153, 153, 153);
 
         float scale = 1f; PointF origin;
         int dragIdx = -1, hoverIdx = -1; bool dragging, resizing; Point dragStart; Rectangle dragOrig; Point mouse;
@@ -779,7 +781,7 @@ namespace WowTiler
             for (int m = 0; m < Monitors.Count; m++)
             {
                 RectangleF r = ToCtl(Monitors[m]);
-                using (var b = new SolidBrush(Color.FromArgb(33, 36, 47))) g.FillRectangle(b, r);
+                using (var b = new SolidBrush(Color.FromArgb(38, 38, 38))) g.FillRectangle(b, r);
                 using (var p = new Pen(Line)) g.DrawRectangle(p, r.X, r.Y, r.Width, r.Height);
                 TextRenderer.DrawText(g, "Monitor " + (m + 1), Font, new Point((int)r.X + 4, (int)r.Y + 2), Muted);
             }
@@ -813,7 +815,7 @@ namespace WowTiler
                 {
                     using (var b = new SolidBrush(Color.FromArgb(40, 255, 255, 255))) g.FillRectangle(b, r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2);
                 }
-                TextRenderer.DrawText(g, EditMode ? "slot " + (i + 1) : "empty", Font, Rectangle.Round(r), Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, EditMode ? (i < MainCount ? "main slot " : "slot ") + (i + 1) : "empty", Font, Rectangle.Round(r), i < MainCount && EditMode ? Accent : Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
             else
             {
@@ -938,8 +940,12 @@ namespace WowTiler
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {
             base.OnMouseDoubleClick(e);
-            if (EditMode) return;
             int i = HitTile(e.Location);
+            if (EditMode)
+            {
+                if (i >= 0 && SlotMainToggled != null) SlotMainToggled(i);
+                return;
+            }
             if (i >= 0 && !Tiles[i].Empty && !Tiles[i].IsMain && MainRequested != null) MainRequested(i);
         }
     }
@@ -960,8 +966,8 @@ namespace WowTiler
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Color bg = Color.FromArgb(24, 26, 34), card = Color.FromArgb(33, 36, 47), line = Color.FromArgb(58, 62, 78);
-            Color text = Color.FromArgb(226, 229, 238), muted = Color.FromArgb(140, 146, 165), accent = Color.FromArgb(235, 185, 60);
+            Color bg = Color.FromArgb(28, 28, 28), card = Color.FromArgb(38, 38, 38), line = Color.FromArgb(0, 0, 0);
+            Color text = Color.FromArgb(230, 230, 230), muted = Color.FromArgb(153, 153, 153), accent = Color.FromArgb(217, 166, 64);
             e.Graphics.Clear(bg);
             if (TabCount == 0) return;
             Rectangle page = GetTabRect(0); 
@@ -1046,6 +1052,7 @@ namespace WowTiler
             }
         }
         Button editButton, addSlotButton;
+        Button captureButton;       // "Use windows as they are": the desktop's arrangement becomes the custom layout
         NumericUpDown reserveTop, reserveBottom, reserveLeft, reserveRight;
 
         NumericUpDown ReserveBox(int value)
@@ -1124,18 +1131,25 @@ namespace WowTiler
 
         // ---------------- UI ----------------
 
-        public const string Version = "1.5";
-        static readonly Color Accent = Color.FromArgb(235, 185, 60);     // gold (main slot)
-        static readonly Color AccentDark = Color.FromArgb(150, 110, 25);
-        static readonly Color Bg = Color.FromArgb(24, 26, 34);           // window background
-        static readonly Color Card = Color.FromArgb(33, 36, 47);         // panels
-        static readonly Color Field = Color.FromArgb(44, 48, 62);        // inputs, chips
-        static readonly Color Line = Color.FromArgb(58, 62, 78);
-        static readonly Color Fg = Color.FromArgb(226, 229, 238);
-        static readonly Color Muted = Color.FromArgb(140, 146, 165);
-        static readonly Color Danger = Color.FromArgb(235, 90, 90);
-        static readonly Color Good = Color.FromArgb(90, 200, 130);
-        static readonly Color Header = Color.FromArgb(17, 19, 26);
+        public const string Version = "1.6";
+        // THE HOUSE LOOK (2026-11-30, Zac: "style the tiler to match more of the multilogger and
+        // zui/readycheck"): MultiLauncher's own palette - flat neutral greys, one-pixel black
+        // lines, a gold title, green for the button that does the thing.
+        static readonly Color Accent = Color.FromArgb(217, 166, 64);     // gold (main slot)
+        static readonly Color AccentDark = Color.FromArgb(140, 105, 38);
+        static readonly Color Bg = Color.FromArgb(28, 28, 28);           // window background
+        static readonly Color Card = Color.FromArgb(38, 38, 38);         // panels
+        static readonly Color Field = Color.FromArgb(42, 42, 42);        // inputs, chips, buttons
+        static readonly Color Line = Color.FromArgb(0, 0, 0);
+        static readonly Color Fg = Color.FromArgb(230, 230, 230);
+        static readonly Color Muted = Color.FromArgb(153, 153, 153);
+        static readonly Color Danger = Color.FromArgb(255, 77, 77);
+        static readonly Color Good = Color.FromArgb(128, 204, 128);
+        static readonly Color Header = Color.FromArgb(24, 24, 24);
+        static readonly Color TitleGold = Color.FromArgb(255, 209, 0);   // the window's title
+        static readonly Color Ready = Color.FromArgb(128, 204, 128);     // the main action's button
+        static readonly Color ReadyInk = Color.FromArgb(28, 28, 28);
+        static readonly Color Rust = Color.FromArgb(255, 153, 51);       // "look at this"
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
         static void DarkTitleBar(IntPtr h)
@@ -1168,11 +1182,11 @@ namespace WowTiler
 
             // ----- header -----
             var header = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Header };
-            var title = new Label { Text = "WoW Window Tiler", ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 13F),
+            var title = new Label { Text = "WoW Window Tiler", ForeColor = TitleGold, Font = new Font("Segoe UI Semibold", 13F),
                 AutoSize = true, Location = new Point(16, 9), BackColor = Color.Transparent };
-            var sub = new Label { Text = "Tiles your clients, keeps them 16:9, one key to swap the main.  Works with Retail, Classic, WoW Forever and PTR clients.", ForeColor = Color.FromArgb(170, 176, 195),
+            var sub = new Label { Text = "Tiles your clients, keeps them 16:9, one key to swap the main.  Works with Retail, Classic, WoW Forever and PTR clients.", ForeColor = Muted,
                 AutoSize = true, Location = new Point(17, 32), BackColor = Color.Transparent };
-            raidButton = Flat("Raid mode", Accent, Header, delegate { ToggleRaidMode(); });
+            raidButton = Flat("Raid mode", Ready, ReadyInk, delegate { ToggleRaidMode(); });
             raidButton.AutoSize = false; raidButton.Size = new Size(130, 32); raidButton.Margin = new Padding(0);
             raidButton.Font = new Font("Segoe UI Semibold", 9F);
             var headerRight = new Panel { Dock = DockStyle.Right, Width = 150, BackColor = Color.Transparent };
@@ -1357,11 +1371,11 @@ namespace WowTiler
 
             clientHeader = new Label { Text = "Clients", Font = new Font("Segoe UI Semibold", 10.5F), AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0), ForeColor = Fg };
             var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = new Padding(0), Padding = new Padding(0, 6, 0, 6) };
-            tools.Controls.Add(Flat("Apply layout", Accent, Header, delegate { ApplyLayout(false); }));
+            tools.Controls.Add(Flat("Apply layout", Ready, ReadyInk, delegate { ApplyLayout(false); }));
             tools.Controls.Add(Flat("Next \u25B6", Field, Fg, delegate { Rotate(1); }));
             tools.Controls.Add(Flat("\u25C0 Prev", Field, Fg, delegate { Rotate(-1); }));
             tools.Controls.Add(Flat("Refresh", Field, Fg, delegate { RefreshClients(false); }));
-            tools.Controls.Add(Flat("Fix display mode", Color.FromArgb(70, 56, 24), Accent, delegate { FixDisplayMode(); }));
+            tools.Controls.Add(Flat("Fix display mode", Field, Rust, delegate { FixDisplayMode(); }));
 
             clientTable = new TableLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, ColumnCount = 5, Margin = new Padding(0) };
             clientTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
@@ -1374,17 +1388,22 @@ namespace WowTiler
             preview.SwapRequested += delegate(int a, int b) { SwapSlots(a, b); };
             preview.MainRequested += delegate(int a) { if (a < order.Count) MakeMain(order[a]); };
             preview.DeleteRequested += delegate(int a) { DeleteCustomSlot(a); };
+            preview.SlotMainToggled += delegate(int a) { ToggleMainSlot(a); };
             preview.SlotsChanged += delegate { CustomSlotsEdited(); };
             var previewHint = new Label { Dock = DockStyle.Top, AutoSize = false, Height = S(20), ForeColor = Muted, Font = new Font("Segoe UI", 8F),
                 Text = "Drag a client onto another to swap. Double-click = make main.", TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0) };
             previewHintLabel = previewHint;
 
-            var editRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Margin = new Padding(0), Padding = new Padding(0, 4, 0, 4) };
+            var editRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = new Padding(0), Padding = new Padding(0, 4, 0, 4) };
             editButton = Flat("Customize layout", Field, Fg, delegate { ToggleEdit(); });
             addSlotButton = Flat("+ Add slot", Field, Fg, delegate { AddCustomSlot(); });
             addSlotButton.Visible = false;
             autoButton = Flat("Back to automatic", Field, Fg, delegate { BackToAutomatic(); });
-            editRow.Controls.Add(editButton); editRow.Controls.Add(addSlotButton); editRow.Controls.Add(autoButton);
+            captureButton = Flat("Use windows as they are", Field, Fg, delegate { CaptureDesktop(); });
+            new ToolTip().SetToolTip(captureButton, "Move and size your WoW windows on the desktop however you like (next to each other, overlapping,\n"
+                + "on any monitor), then press this: that arrangement becomes the custom layout and is kept from then on.");
+            new ToolTip().SetToolTip(editButton, "Draw the layout yourself: move and size every slot in the preview, and double-click a slot to make it a main slot.");
+            editRow.Controls.Add(editButton); editRow.Controls.Add(addSlotButton); editRow.Controls.Add(captureButton); editRow.Controls.Add(autoButton);
             SetEditUi(false);
 
             card.Controls.Add(clientTable); card.Controls.Add(editRow); card.Controls.Add(previewHint); card.Controls.Add(preview); card.Controls.Add(tools); card.Controls.Add(clientHeader);
@@ -1425,6 +1444,8 @@ namespace WowTiler
             preview.Aspect = ParseAspect(cfg.Aspect);
             preview.MainCount = MainCount;
             preview.EditMode = preview.EditMode && cfg.Layout == "custom";
+            // (while editing, the main slots are the layout's own: not limited by how many clients run)
+            if (preview.EditMode) preview.MainCount = Math.Max(1, Math.Min(cfg.Mains, Math.Max(1, cfg.CustomSlots.Count)));
             var tiles = new List<LayoutPreview.Tile>();
             List<Rectangle> slots = CurrentSlots(Math.Max(order.Count, preview.EditMode ? 0 : (order.Count == 0 && cfg.Layout != "custom" ? 5 : order.Count)));
             for (int i = 0; i < slots.Count; i++)
@@ -1481,8 +1502,9 @@ namespace WowTiler
             editButton.Text = editing ? "Done editing" : custom ? "Edit custom layout" : "Customize layout";
             addSlotButton.Visible = editing;
             autoButton.Visible = custom;
+            if (captureButton != null) captureButton.Visible = !editing;
             previewHintLabel.Text = editing
-                ? "Drag a slot to move it, drag its gold corner to resize (aspect kept). Right-click a slot to delete it. Snaps to edges."
+                ? "Drag = move, gold corner = resize, double-click = main slot or not, right-click = delete. Slots may overlap."
                 : custom ? "Custom layout. Drag a client onto another to swap; double-click = make main."
                          : "Automatic layout. Drag a client onto another to swap; double-click = make main.";
             if (sideBox != null) sideBox.Enabled = !custom;        // the solver's options don't apply to hand-drawn slots
@@ -1524,6 +1546,72 @@ namespace WowTiler
             cfg.CustomSlots.Add(ToFrac(new Rectangle(c.X + c.Width / 2 - w / 2 + n * 20, c.Y + c.Height / 2 - h / 2 + n * 20, w, h), c));
             cfg.Save();
             UpdatePreview();
+        }
+
+        // The clients where they stand on the desktop right now become the custom layout: move
+        // and size the real windows by hand (next to each other, overlapping, on any monitor),
+        // then press the button. Slot i is the client in place i, so the mains stay the mains.
+        // Nothing is moved by this: the windows are already where they should be.
+        void CaptureDesktop()
+        {
+            if (raidMode) { SetStatus("Leave raid mode first, then place the windows."); return; }
+            if (order.Count == 0) { SetStatus("No clients to read. Start your WoW clients first."); return; }
+            Rectangle c = CanvasRect();
+            if (c.Width <= 0 || c.Height <= 0) { SetStatus("Could not read the monitor's size."); return; }
+            List<Rectangle> before = CurrentSlots(order.Count);     // where a minimized client would have gone
+            var slots = new List<RectangleF>();
+            int kept = 0;
+            for (int i = 0; i < order.Count; i++)
+            {
+                IntPtr h = order[i];
+                Rectangle r = Rectangle.Empty;
+                bool read = Native.IsWindow(h) && !Native.IsIconic(h) && Native.TryGetWindowRect(h, out r) && r.Width > 0 && r.Height > 0;
+                if (!read)
+                {
+                    // minimized or gone: it keeps the slot it had (or a quarter of the screen)
+                    r = i < before.Count ? before[i] : new Rectangle(c.X, c.Y, Math.Max(100, c.Width / 4), Math.Max(60, c.Height / 4));
+                    kept++;
+                }
+                slots.Add(ToFrac(r, c));
+            }
+            cfg.CustomSlots.Clear();
+            cfg.CustomSlots.AddRange(slots);
+            cfg.Layout = "custom";
+            preview.EditMode = false;
+            cfg.Save();
+            SetEditUi(false);
+            UpdatePreview();
+            SetStatus("Saved where your " + order.Count + " client" + (order.Count == 1 ? " is" : "s are") + " now as the custom layout."
+                + (kept > 0 ? " " + kept + " minimized: kept the slot " + (kept == 1 ? "it" : "they") + " had." : ""));
+            Log.Write("CaptureDesktop: " + order.Count + " slots from the desktop, " + kept + " kept.");
+        }
+
+        // Edit mode, double-click on a slot: a main slot becomes an alt slot, an alt slot a main
+        // slot. The main slots are the first ones of the list, so the slot moves in the list and
+        // the number of mains follows; the client standing in it moves with it.
+        void ToggleMainSlot(int i)
+        {
+            if (cfg.Layout != "custom" || i < 0 || i >= cfg.CustomSlots.Count) return;
+            int mains = Math.Max(1, Math.Min(cfg.Mains, cfg.CustomSlots.Count));
+            int to;
+            if (i >= mains)
+            {
+                if (mains >= 4) { SetStatus("Four mains is the most."); return; }
+                to = mains; mains++;
+            }
+            else
+            {
+                if (mains <= 1) { SetStatus("One slot is always the main. Double-click another slot to add a main."); return; }
+                to = mains - 1; mains--;
+            }
+            RectangleF slot = cfg.CustomSlots[i];
+            cfg.CustomSlots.RemoveAt(i); cfg.CustomSlots.Insert(to, slot);
+            if (i < order.Count && to < order.Count) { IntPtr h = order[i]; order.RemoveAt(i); order.Insert(to, h); }
+            cfg.Mains = mains;
+            cfg.Save();
+            // (the box's own change handler reads the settings again and redraws)
+            if (mainsBox != null && (int)mainsBox.Value != mains) mainsBox.Value = mains; else UpdatePreview();
+            SetStatus(mains == 1 ? "One main slot." : mains + " main slots.");
         }
 
         void DeleteCustomSlot(int i)
@@ -1774,7 +1862,7 @@ namespace WowTiler
             var cb = (ComboBox)sender;
             bool sel = (e.State & DrawItemState.Selected) != 0;
             using (var b = new SolidBrush(sel ? Field : Field)) e.Graphics.FillRectangle(b, e.Bounds);
-            if (sel) using (var b = new SolidBrush(Color.FromArgb(60, 66, 86))) e.Graphics.FillRectangle(b, e.Bounds);
+            if (sel) using (var b = new SolidBrush(Color.FromArgb(55, 55, 55))) e.Graphics.FillRectangle(b, e.Bounds);
             if (e.Index >= 0)
                 TextRenderer.DrawText(e.Graphics, cb.Items[e.Index].ToString(), cb.Font, new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 4, e.Bounds.Height), cb.Enabled ? Fg : Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
         }
@@ -1832,7 +1920,8 @@ namespace WowTiler
         {
             var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = back, ForeColor = fore,
                 Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 6, 0), Cursor = Cursors.Hand, UseVisualStyleBackColor = false };
-            b.FlatAppearance.BorderSize = 0;
+            b.FlatAppearance.BorderSize = 1;
+            b.FlatAppearance.BorderColor = Line;
             b.FlatAppearance.MouseOverBackColor = ControlPaint.Light(back, 0.15f);
             b.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(back, 0.1f);
             b.EnabledChanged += delegate { b.ForeColor = b.Enabled ? fore : Muted; };
