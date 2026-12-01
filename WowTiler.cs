@@ -435,6 +435,7 @@ namespace WowTiler
         public bool FocusOnSwap = true;
         public bool AlwaysOnTop = true;
         public Dictionary<string, string> Hotkeys = new Dictionary<string, string>();
+        public Dictionary<string, string> Colors = new Dictionary<string, string>();   // the user's own colours: name -> #rrggbb (see Pal)
 
         public static readonly string[] HotkeyNames = {
             "next", "prev", "retile", "raid", "slot1", "slot2", "slot3", "slot4", "slot5", "slot6", "slot7", "slot8", "slot9" };
@@ -505,6 +506,7 @@ namespace WowTiler
                         case "always_on_top": if (bool.TryParse(val, out b)) c.AlwaysOnTop = b; break;
                         default:
                             if (key.StartsWith("hotkey.")) c.Hotkeys[key.Substring(7)] = val;
+                            else if (key.StartsWith("color.")) { Color col; if (Pal.TryParse(val, out col)) c.Colors[key.Substring(6)] = Pal.ToHex(col); }
                             break;
                     }
                 }
@@ -569,6 +571,8 @@ namespace WowTiler
                 sb.AppendLine("always_on_top=" + AlwaysOnTop);
                 foreach (string name in HotkeyNames)
                     if (Hotkeys.ContainsKey(name)) sb.AppendLine("hotkey." + name + "=" + Hotkeys[name]);
+                foreach (string[] choice in Pal.Choices)
+                    if (Colors.ContainsKey(choice[0])) sb.AppendLine("color." + choice[0] + "=" + Colors[choice[0]]);
                 File.WriteAllText(FilePath, sb.ToString());
             }
             catch (Exception) { }
@@ -585,7 +589,7 @@ namespace WowTiler
 
         public KeyRecorder()
         {
-            ReadOnly = true; Cursor = Cursors.Hand; TextAlign = HorizontalAlignment.Center;
+            ReadOnly = true; Cursor = Cursors.Hand; TextAlign = HorizontalAlignment.Center; BorderStyle = BorderStyle.FixedSingle;
             Font = new Font("Consolas", 9.5F);
             GotFocus += delegate { Text = "press keys..."; };
             LostFocus += delegate { Text = Binding.Length == 0 ? "(none)" : Binding; };
@@ -708,6 +712,658 @@ namespace WowTiler
     }
 
     // -------------------------------------------------------------------------
+    // The look: every colour the window uses, and the ones the user picked for
+    // themselves on the Look tab (kept in the settings file as color.<name>=#rrggbb).
+    // An untouched look is the house one: flat neutral greys, one-pixel black lines,
+    // a gold title, green for the main window and the button that does the thing.
+    // -------------------------------------------------------------------------
+    static class Pal
+    {
+        public static Color Bg, Header, Card, Field, Line, Fg, Muted, Title, Main, Ready, Rust, Danger, Good;
+        public static Color MainInk, ReadyInk, Hover, SlotLine;     // these follow the ones above
+        public static float Scale = 1f;                             // the display's scale (1 = 100%)
+
+        // The colours a user can change: the name in the settings file, what the Look tab calls it.
+        public static readonly string[][] Choices = {
+            new[] { "bg", "Background" },
+            new[] { "bars", "Top and bottom bars" },
+            new[] { "panels", "Panels" },
+            new[] { "boxes", "Boxes and buttons" },
+            new[] { "lines", "Lines" },
+            new[] { "text", "Text" },
+            new[] { "quiet", "Quiet text" },
+            new[] { "title", "Title" },
+            new[] { "main", "Main window" },
+            new[] { "action", "Main button" },
+            new[] { "warn", "Needs a look" },
+            new[] { "bad", "Problem" },
+            new[] { "good", "All good" } };
+
+        static readonly Dictionary<string, Color> stock = new Dictionary<string, Color>();
+        static Dictionary<string, Color> own = new Dictionary<string, Color>();
+
+        static Pal() { Use(null); }
+
+        public static void Use(Dictionary<string, string> picks)
+        {
+            stock.Clear();
+            own = new Dictionary<string, Color>();
+            if (picks != null)
+                foreach (KeyValuePair<string, string> kv in picks)
+                {
+                    Color c;
+                    if (TryParse(kv.Value, out c)) own[kv.Key] = c;
+                }
+            Bg = P("bg", 0x1c1c1c); Header = P("bars", 0x181818); Card = P("panels", 0x262626); Field = P("boxes", 0x2a2a2a);
+            Line = P("lines", 0x000000); Fg = P("text", 0xe6e6e6); Muted = P("quiet", 0x999999); Title = P("title", 0xffd100);
+            Main = P("main", 0x80cc80); Ready = P("action", 0x80cc80);
+            Rust = P("warn", 0xff9933); Danger = P("bad", 0xff4d4d); Good = P("good", 0x80cc80);
+
+            // Writing on a filled colour is dark on a light one and white on a dark one.
+            MainInk = Bright(Main) < 140 ? Color.White : Hex(0x1c1c1c);
+            ReadyInk = Bright(Ready) < 140 ? Color.White : Hex(0x1c1c1c);
+            // What sits under the pointer, and the outline of an empty slot: as ever until
+            // the boxes are recoloured, then a step away from them.
+            Hover = Hex(0x373737); SlotLine = Hex(0x4d4d4d);
+            if (own.ContainsKey("boxes"))
+            {
+                Color away = Bright(Field) < 128 ? Color.White : Color.Black;
+                Hover = Toward(Field, away, 0.08f); SlotLine = Toward(Field, away, 0.22f);
+            }
+        }
+
+        static Color P(string key, int rgb)
+        {
+            Color s = Hex(rgb), o;
+            stock[key] = s;
+            return own.TryGetValue(key, out o) ? o : s;
+        }
+
+        public static Color Get(string key) { Color c; if (own.TryGetValue(key, out c)) return c; return stock.TryGetValue(key, out c) ? c : Color.Empty; }
+        public static Color Stock(string key) { Color c; return stock.TryGetValue(key, out c) ? c : Color.Empty; }
+        public static bool IsOwn(string key) { return own.ContainsKey(key); }
+
+        public static Color Hex(int rgb) { return Color.FromArgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
+        public static string ToHex(Color c) { return "#" + c.R.ToString("x2") + c.G.ToString("x2") + c.B.ToString("x2"); }
+
+        // Reads "#rrggbb" or "rrggbb"; anything else is refused.
+        public static bool TryParse(string s, out Color c)
+        {
+            c = Color.Empty;
+            if (s == null) return false;
+            s = s.Trim();
+            if (s.StartsWith("#")) s = s.Substring(1);
+            if (s.Length != 6) return false;
+            int v;
+            if (!int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v)) return false;
+            c = Hex(v);
+            return true;
+        }
+
+        public static int Bright(Color c) { return (c.R * 299 + c.G * 587 + c.B * 114) / 1000; }
+
+        // A colour moved part of the way to another (0 = itself, 1 = the other).
+        public static Color Toward(Color a, Color b, float t)
+        {
+            return Color.FromArgb(Byte(a.R + (b.R - a.R) * t), Byte(a.G + (b.G - a.G) * t), Byte(a.B + (b.B - a.B) * t));
+        }
+
+        static int Byte(float v) { return v < 0f ? 0 : v > 255f ? 255 : (int)Math.Round(v); }
+
+        // A step lighter on a dark colour, darker on a light one (a button under the pointer).
+        public static Color Lift(Color c, float t) { return Toward(c, Bright(c) < 128 ? Color.White : Color.Black, t); }
+
+        public static int S(int px) { return (int)Math.Round(px * Scale); }
+
+        // The colour a control sits on (its nearest parent that is not see-through).
+        public static Color Under(Control c)
+        {
+            for (Control p = c.Parent; p != null; p = p.Parent)
+                if (p.BackColor.A == 255) return p.BackColor;
+            return Card;
+        }
+
+        public static void Fill(Graphics g, Rectangle r, Color c) { using (var b = new SolidBrush(c)) g.FillRectangle(b, r); }
+        public static void Frame(Graphics g, Rectangle r, Color c) { using (var p = new Pen(c)) g.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1); }
+
+        // The small pictures the window draws itself, each on a 16-unit square scaled to the box.
+        public static void Glyph(Graphics g, string kind, Rectangle box, Color c)
+        {
+            int side = Math.Min(box.Width, box.Height);
+            float u = side / 16f, ox = box.X + (box.Width - side) / 2f, oy = box.Y + (box.Height - side) / 2f;
+            var old = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var p = new Pen(c, Math.Max(1.3f, 1.7f * u)))
+            {
+                p.StartCap = System.Drawing.Drawing2D.LineCap.Round; p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                p.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                if (kind == "tick") g.DrawLines(p, Pts(ox, oy, u, 3, 8.5f, 6.2f, 11.7f, 13, 4.6f));
+                else if (kind == "up") g.DrawLines(p, Pts(ox, oy, u, 4, 10, 8, 6, 12, 10));
+                else if (kind == "down") g.DrawLines(p, Pts(ox, oy, u, 4, 6, 8, 10, 12, 6));
+            }
+            g.SmoothingMode = old;
+        }
+
+        static PointF[] Pts(float ox, float oy, float u, params float[] xy)
+        {
+            var pts = new PointF[xy.Length / 2];
+            for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(ox + xy[i * 2] * u, oy + xy[i * 2 + 1] * u);
+            return pts;
+        }
+
+        // Hints that appear over a control, in the window's colours.
+        static ToolTip tips;
+        public static void Tip(Control c, string text)
+        {
+            if (tips == null)
+            {
+                tips = new ToolTip { OwnerDraw = true, AutoPopDelay = 20000 };
+                tips.Draw += delegate(object s, DrawToolTipEventArgs e)
+                {
+                    Fill(e.Graphics, e.Bounds, Field);
+                    Frame(e.Graphics, e.Bounds, Line);
+                    TextRenderer.DrawText(e.Graphics, e.ToolTipText, e.Font, e.Bounds, Fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                };
+            }
+            tips.SetToolTip(c, text);
+        }
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string app, string ids);
+
+        // Scroll bars to match (dark ones on a dark background).
+        public static void Scrollbars(Control c)
+        {
+            EventHandler set = delegate
+            {
+                try { SetWindowTheme(c.Handle, Bright(Bg) < 128 ? "DarkMode_Explorer" : "Explorer", null); } catch (Exception) { }
+            };
+            if (c.IsHandleCreated) set(c, EventArgs.Empty); else c.HandleCreated += set;
+        }
+    }
+
+    // A tick box in the window's colours (the standard one is a white square).
+    class Tick : CheckBox
+    {
+        bool hover;
+
+        public Tick()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        int Box { get { return Pal.S(16); } }
+
+        public override Size GetPreferredSize(Size proposed)
+        {
+            Size t = Text.Length == 0 ? Size.Empty : TextRenderer.MeasureText(Text, Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            return new Size(Box + (Text.Length == 0 ? 0 : Pal.S(8) + t.Width + 2), Math.Max(Box, t.Height) + Pal.S(4));
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Pal.Fill(g, ClientRectangle, Pal.Under(this));
+            int b = Box;
+            var box = new Rectangle(0, (Height - b) / 2, b, b);
+            Pal.Fill(g, box, Checked ? Pal.Toward(Pal.Field, Pal.Ready, 0.15f) : Pal.Field);
+            Pal.Frame(g, box, (hover || (Focused && ShowFocusCues)) && Enabled ? Pal.Muted : Checked ? Pal.Toward(Pal.Ready, Pal.Bg, 0.30f) : Pal.Line);
+            if (Checked) Pal.Glyph(g, "tick", box, Enabled ? Pal.Ready : Pal.Muted);
+            if (Text.Length > 0)
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(b + Pal.S(8), 0, Width - b - Pal.S(8), Height), Enabled ? Pal.Fg : Pal.Muted,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    // A push button drawn flat: its fill, a one-pixel line, a step lighter under the pointer.
+    class FlatBtn : Button
+    {
+        bool hover, down;
+
+        public FlatBtn()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            UseVisualStyleBackColor = false;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Color bg = BackColor;
+            if (Enabled && down) bg = Pal.Lift(bg, -0.06f);
+            else if (Enabled && hover) bg = Pal.Lift(bg, 0.10f);
+            Pal.Fill(e.Graphics, ClientRectangle, bg);
+            Pal.Frame(e.Graphics, ClientRectangle, Focused && ShowFocusCues ? Pal.Muted : Pal.Line);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Enabled ? ForeColor : Pal.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    // A whole number with up / down arrows (the standard one can't wear the window's colours).
+    class Stepper : Control
+    {
+        readonly TextBox box;
+        readonly Timer repeat = new Timer();
+        int value, hot, held;          // hot / held: 0 = nothing, 1 = the up arrow, 2 = the down arrow
+        public int Minimum, Maximum = 100, Increment = 1;
+        public event EventHandler ValueChanged;
+
+        public Stepper()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            box = new TextBox { BorderStyle = BorderStyle.None, MaxLength = 5, Text = "0" };
+            box.KeyPress += delegate(object s, KeyPressEventArgs e) { if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar)) e.Handled = true; };
+            box.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Up) { Value = value + Increment; e.Handled = true; }
+                else if (e.KeyCode == Keys.Down) { Value = value - Increment; e.Handled = true; }
+                else if (e.KeyCode == Keys.Enter) { Commit(); e.Handled = true; e.SuppressKeyPress = true; }
+            };
+            box.Leave += delegate { Commit(); Invalidate(); };
+            box.Enter += delegate { Invalidate(); };
+            Controls.Add(box);
+            repeat.Tick += delegate { repeat.Interval = 60; Step(); };
+            Size = new Size(58, 24);
+        }
+
+        public int Value
+        {
+            get { return value; }
+            set
+            {
+                int v = Math.Max(Minimum, Math.Min(Maximum, value));
+                bool changed = v != this.value;
+                this.value = v;
+                if (box.Text != v.ToString()) box.Text = v.ToString();
+                if (changed && ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+            }
+        }
+
+        // Take what was typed (empty or out-of-range text snaps back into range).
+        void Commit()
+        {
+            int v;
+            if (!int.TryParse(box.Text.Trim(), out v)) v = value;
+            Value = v;
+            box.Text = value.ToString();
+        }
+
+        int ArrowW { get { return Pal.S(17); } }
+        int Part(Point p) { return p.X < Width - ArrowW ? 0 : p.Y < Height / 2 ? 1 : 2; }
+        void Step() { if (held == 1) Value = value + Increment; else if (held == 2) Value = value - Increment; }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (box == null) return;
+            int th = box.PreferredHeight;
+            box.Bounds = new Rectangle(Pal.S(5), Math.Max(1, (Height - th) / 2), Math.Max(8, Width - ArrowW - Pal.S(8)), th);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e) { int h = Part(e.Location); if (h != hot) { hot = h; Invalidate(); } base.OnMouseMove(e); }
+        protected override void OnMouseLeave(EventArgs e) { hot = 0; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Commit();
+            held = Part(e.Location);
+            if (held == 0) { box.Focus(); return; }
+            Step();
+            repeat.Interval = 400; repeat.Start();
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { held = 0; repeat.Stop(); base.OnMouseUp(e); }
+        protected override void Dispose(bool disposing) { if (disposing) repeat.Dispose(); base.Dispose(disposing); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            box.BackColor = Pal.Field; box.ForeColor = Enabled ? Pal.Fg : Pal.Muted;
+            Pal.Fill(g, ClientRectangle, Pal.Field);
+            int aw = ArrowW, half = Height / 2;
+            var up = new Rectangle(Width - aw, 1, aw - 1, half - 1);
+            var dn = new Rectangle(Width - aw, half, aw - 1, Height - half - 1);
+            if (hot == 1) Pal.Fill(g, up, Pal.Hover);
+            if (hot == 2) Pal.Fill(g, dn, Pal.Hover);
+            int s = Math.Min(aw - 4, half);
+            Pal.Glyph(g, "up", new Rectangle(up.X + (up.Width - s) / 2, up.Y + (up.Height - s) / 2 + 1, s, s), hot == 1 ? Pal.Fg : Pal.Muted);
+            Pal.Glyph(g, "down", new Rectangle(dn.X + (dn.Width - s) / 2, dn.Y + (dn.Height - s) / 2 - 1, s, s), hot == 2 ? Pal.Fg : Pal.Muted);
+            Pal.Frame(g, ClientRectangle, box.Focused ? Pal.Muted : Pal.Line);
+        }
+    }
+
+    // The lists that drop open (the choice lists and the tray's menu), in the window's colours.
+    class MenuLook : ToolStripRenderer
+    {
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { Pal.Fill(e.Graphics, e.AffectedBounds, Pal.Field); }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { Pal.Frame(e.Graphics, new Rectangle(Point.Empty, e.ToolStrip.Size), Pal.Line); }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (e.Item.Selected && e.Item.Enabled) Pal.Fill(e.Graphics, new Rectangle(1, 0, e.Item.Width - 2, e.Item.Height), Pal.Hover);
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = !e.Item.Enabled ? Pal.Muted : (e.Item.Tag as string) == "chosen" ? Pal.Main : Pal.Fg;
+            base.OnRenderItemText(e);
+        }
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.Height / 2;
+            using (var p = new Pen(Pal.Line)) e.Graphics.DrawLine(p, 4, y, e.Item.Width - 4, y);
+        }
+    }
+
+    // One choice out of a list: a flat box that drops its list open when clicked.
+    class Drop : Control
+    {
+        public readonly List<string> Items = new List<string>();
+        int index = -1;
+        bool hover;
+        public event EventHandler SelectedIndexChanged;
+
+        public Drop()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            TabStop = true;
+            Size = new Size(160, 24);
+        }
+
+        public int SelectedIndex
+        {
+            get { return index; }
+            set
+            {
+                int v = Items.Count == 0 ? -1 : Math.Max(0, Math.Min(Items.Count - 1, value));
+                if (v == index) return;
+                index = v;
+                Invalidate();
+                if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || k == Keys.Space || base.IsInputKey(k); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Up) { SelectedIndex = index - 1; e.Handled = true; }
+            else if (e.KeyCode == Keys.Down) { SelectedIndex = index + 1; e.Handled = true; }
+            else if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter || e.KeyCode == Keys.F4) { Open(); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (CanFocus) Focus();
+            Open();
+        }
+
+        void Open()
+        {
+            if (!Enabled || Items.Count == 0) return;
+            var menu = new ContextMenuStrip { Renderer = new MenuLook(), ShowImageMargin = false, ShowCheckMargin = false, Font = Font,
+                BackColor = Pal.Field, ForeColor = Pal.Fg, Padding = new Padding(0, 1, 0, 1), DropShadowEnabled = false };
+            for (int i = 0; i < Items.Count; i++)
+            {
+                int at = i;
+                var it = new ToolStripMenuItem(Items[i]) { AutoSize = false, Size = new Size(Math.Max(Width - 2, 60), Pal.S(24)),
+                    Tag = i == index ? "chosen" : null, Padding = Padding.Empty, Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft };
+                it.Click += delegate { SelectedIndex = at; };
+                menu.Items.Add(it);
+            }
+            menu.Closed += delegate { BeginInvoke((MethodInvoker)delegate { menu.Dispose(); }); };
+            menu.Show(this, new Point(0, Height));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Pal.Fill(g, ClientRectangle, hover && Enabled ? Pal.Hover : Pal.Field);
+            Pal.Frame(g, ClientRectangle, Focused && ShowFocusCues ? Pal.Muted : Pal.Line);
+            int s = Pal.S(14);
+            Pal.Glyph(g, "down", new Rectangle(Width - s - Pal.S(6), (Height - s) / 2, s, s), Enabled ? Pal.Muted : Pal.Toward(Pal.Muted, Pal.Field, 0.5f));
+            string t = index >= 0 && index < Items.Count ? Items[index] : "";
+            TextRenderer.DrawText(g, t, Font, new Rectangle(Pal.S(7), 0, Width - s - Pal.S(18), Height), Enabled ? Pal.Fg : Pal.Muted,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    // A small filled box that shows one colour and is clicked to change it.
+    class Swatch : Control
+    {
+        bool hover;
+        Color colour;
+        public Swatch()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+            Size = new Size(40, 20);
+        }
+        public Color Colour { get { return colour; } set { colour = value; Invalidate(); } }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Pal.Fill(e.Graphics, ClientRectangle, colour);
+            Pal.Frame(e.Graphics, ClientRectangle, hover ? Pal.Muted : Pal.Line);
+        }
+    }
+
+    // The square and the strip a colour is picked from: across the square is how strong
+    // the colour is, down it how dark, and the strip beside it is which colour.
+    class ColourField : Control
+    {
+        public float Hue, Sat, Val;         // hue 0..360, the other two 0..1
+        public event EventHandler Changed;
+        int drag;                           // 0 = nothing, 1 = the square, 2 = the strip
+
+        public ColourField()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Cross;
+        }
+
+        int StripW { get { return Pal.S(22); } }
+        Rectangle Square { get { return new Rectangle(0, 0, Width - StripW - Pal.S(10), Height); } }
+        Rectangle Strip { get { return new Rectangle(Width - StripW, 0, StripW, Height); } }
+
+        public Color Colour
+        {
+            get { return FromHsv(Hue, Sat, Val); }
+            set { ToHsv(value, out Hue, out Sat, out Val); Invalidate(); }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Rectangle sq = Square, st = Strip;
+            var inner = new Rectangle(sq.X + 1, sq.Y + 1, sq.Width - 2, sq.Height - 2);
+            using (var across = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(inner.X - 1, inner.Y, inner.Width + 2, inner.Height), Color.White, FromHsv(Hue, 1f, 1f), System.Drawing.Drawing2D.LinearGradientMode.Horizontal))
+                g.FillRectangle(across, inner);
+            using (var down = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(inner.X, inner.Y - 1, inner.Width, inner.Height + 2), Color.FromArgb(0, 0, 0, 0), Color.Black, System.Drawing.Drawing2D.LinearGradientMode.Vertical))
+                g.FillRectangle(down, inner);
+            Pal.Frame(g, sq, Pal.Line);
+
+            var sin = new Rectangle(st.X + 1, st.Y + 1, st.Width - 2, st.Height - 2);
+            using (var all = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(sin.X, sin.Y - 1, sin.Width, sin.Height + 2), Color.Red, Color.Red, System.Drawing.Drawing2D.LinearGradientMode.Vertical))
+            {
+                var blend = new System.Drawing.Drawing2D.ColorBlend(7);
+                for (int i = 0; i < 7; i++) { blend.Positions[i] = i / 6f; blend.Colors[i] = FromHsv(i * 60f % 360f, 1f, 1f); }
+                all.InterpolationColors = blend;
+                g.FillRectangle(all, sin);
+            }
+            Pal.Frame(g, st, Pal.Line);
+
+            int hy = sin.Y + (int)Math.Round(Hue / 360f * (sin.Height - 1));
+            using (var dark = new Pen(Color.Black))
+            using (var lightPen = new Pen(Color.White))
+            {
+                g.DrawRectangle(dark, st.X - 1, hy - 2, st.Width + 1, 4);
+                g.DrawRectangle(lightPen, st.X, hy - 1, st.Width - 1, 2);
+                int px = inner.X + (int)Math.Round(Sat * (inner.Width - 1));
+                int py = inner.Y + (int)Math.Round((1f - Val) * (inner.Height - 1));
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.DrawEllipse(dark, px - 6, py - 6, 12, 12);
+                g.DrawEllipse(lightPen, px - 5, py - 5, 10, 10);
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            drag = Strip.Contains(e.Location) ? 2 : Square.Contains(e.Location) ? 1 : 0;
+            Capture = drag != 0;
+            Take(e.Location);
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { if (drag != 0) Take(e.Location); }
+        protected override void OnMouseUp(MouseEventArgs e) { drag = 0; Capture = false; }
+
+        void Take(Point p)
+        {
+            if (drag == 1)
+            {
+                Rectangle sq = Square;
+                Sat = Clamp01((p.X - sq.X - 1) / (float)Math.Max(1, sq.Width - 3));
+                Val = 1f - Clamp01((p.Y - sq.Y - 1) / (float)Math.Max(1, sq.Height - 3));
+            }
+            else if (drag == 2)
+            {
+                Rectangle st = Strip;
+                Hue = Clamp01((p.Y - st.Y - 1) / (float)Math.Max(1, st.Height - 3)) * 360f;
+                if (Hue >= 360f) Hue = 359.9f;
+            }
+            else return;
+            Invalidate();
+            if (Changed != null) Changed(this, EventArgs.Empty);
+        }
+
+        static float Clamp01(float v) { return v < 0f ? 0f : v > 1f ? 1f : v; }
+
+        public static Color FromHsv(float h, float s, float v)
+        {
+            h = ((h % 360f) + 360f) % 360f;
+            float c = v * s, x = c * (1f - Math.Abs(h / 60f % 2f - 1f)), m = v - c;
+            float r, g, b;
+            if (h < 60f) { r = c; g = x; b = 0f; }
+            else if (h < 120f) { r = x; g = c; b = 0f; }
+            else if (h < 180f) { r = 0f; g = c; b = x; }
+            else if (h < 240f) { r = 0f; g = x; b = c; }
+            else if (h < 300f) { r = x; g = 0f; b = c; }
+            else { r = c; g = 0f; b = x; }
+            return Color.FromArgb((int)Math.Round((r + m) * 255f), (int)Math.Round((g + m) * 255f), (int)Math.Round((b + m) * 255f));
+        }
+
+        public static void ToHsv(Color col, out float h, out float s, out float v)
+        {
+            float r = col.R / 255f, g = col.G / 255f, b = col.B / 255f;
+            float max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min;
+            v = max;
+            s = max <= 0f ? 0f : d / max;
+            if (d <= 0f) h = 0f;
+            else if (max == r) h = 60f * (((g - b) / d + 6f) % 6f);
+            else if (max == g) h = 60f * ((b - r) / d + 2f);
+            else h = 60f * ((r - g) / d + 4f);
+        }
+    }
+
+    // Pick one colour: drag in the square and the strip, or type its code.
+    class ColourDialog : Form
+    {
+        readonly ColourField field;
+        readonly Swatch fresh;
+        readonly TextBox hex;
+        bool typing;
+
+        public Color Picked { get { return field.Colour; } }
+
+        static int S(int px) { return Pal.S(px); }
+
+        public ColourDialog(string name, Color now, Color stockColour, Font font)
+        {
+            Text = name;
+            Font = font;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+            BackColor = Pal.Bg; ForeColor = Pal.Fg;
+
+            const int pad = 16, fieldW = 252, fieldH = 180, sideW = 96;
+            int sx = pad + fieldW + 14;
+
+            field = new ColourField { Bounds = new Rectangle(S(pad), S(pad), S(fieldW), S(fieldH)), Colour = now };
+            Controls.Add(field);
+
+            Controls.Add(Lbl("New", sx, pad - 2, sideW));
+            fresh = new Swatch { Bounds = new Rectangle(S(sx), S(pad + 18), S(sideW), S(34)), Colour = now, Cursor = Cursors.Default };
+            Controls.Add(fresh);
+            Controls.Add(Lbl("Now", sx, pad + 60, sideW));
+            var was = new Swatch { Bounds = new Rectangle(S(sx), S(pad + 80), S(sideW), S(34)), Colour = now };
+            was.Click += delegate { Show(now); };
+            Controls.Add(was);
+
+            Controls.Add(Lbl("Code", sx, pad + 124, sideW));
+            hex = new TextBox { Bounds = new Rectangle(S(sx), S(pad + 144), S(sideW), S(24)), MaxLength = 7, Text = Pal.ToHex(now),
+                BorderStyle = BorderStyle.FixedSingle, BackColor = Pal.Field, ForeColor = Pal.Fg, Font = new Font("Consolas", 9.5F) };
+            hex.TextChanged += delegate
+            {
+                Color c;
+                if (typing || !Pal.TryParse(hex.Text, out c)) return;
+                typing = true; field.Colour = c; fresh.Colour = c; typing = false;
+            };
+            Controls.Add(hex);
+
+            field.Changed += delegate
+            {
+                fresh.Colour = field.Colour;
+                typing = true; hex.Text = Pal.ToHex(field.Colour); typing = false;
+            };
+
+            int by = pad + fieldH + 16, w = sx + sideW + pad;
+            var back = Btn("Default", pad, by, Pal.Field, Pal.Fg);
+            back.Click += delegate { Show(stockColour); };
+            var cancel = Btn("Cancel", w - pad - 88 - 8 - 88, by, Pal.Field, Pal.Fg);
+            cancel.DialogResult = DialogResult.Cancel;
+            var use = Btn("Use", w - pad - 88, by, Pal.Ready, Pal.ReadyInk);
+            use.DialogResult = DialogResult.OK;
+            use.Font = new Font(font, FontStyle.Bold);
+            AcceptButton = use; CancelButton = cancel;
+            ClientSize = new Size(S(w), S(by + 30 + pad));
+        }
+
+        void Show(Color c)
+        {
+            field.Colour = c; fresh.Colour = c;
+            typing = true; hex.Text = Pal.ToHex(c); typing = false;
+        }
+
+        FlatBtn Btn(string text, int x, int y, Color back, Color fore)
+        {
+            var b = new FlatBtn { Text = text, Bounds = new Rectangle(S(x), S(y), S(88), S(30)), BackColor = back, ForeColor = fore };
+            Controls.Add(b);
+            return b;
+        }
+
+        static Label Lbl(string text, int x, int y, int w)
+        {
+            return new Label { Text = text, ForeColor = Pal.Muted, BackColor = Color.Transparent, AutoSize = false, Bounds = new Rectangle(S(x), S(y), S(w), S(18)) };
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Layout preview / editor. Shows the monitor(s) to scale with one tile per slot.
     //   normal mode: drag a client tile onto another to swap slots; double-click = make main
     //   edit mode:   drag a slot to move it, drag its corner to resize (aspect kept),
@@ -732,9 +1388,13 @@ namespace WowTiler
         public event IndexOne SlotMainToggled;      // edit mode: double-click = this slot is a main slot / is not
         public event EventHandler SlotsChanged;
 
-        // (the house look, as MultiLauncher and ZacUI wear it: flat neutral greys, gold for the main)
-        static readonly Color Accent = Color.FromArgb(217, 166, 64), Field = Color.FromArgb(55, 55, 55), Bg = Color.FromArgb(24, 24, 24);
-        static readonly Color Line = Color.FromArgb(77, 77, 77), Fg = Color.FromArgb(230, 230, 230), Muted = Color.FromArgb(153, 153, 153);
+        // (the colours come from the look in use: see Pal)
+        static Color Accent { get { return Pal.Main; } }
+        static Color Field { get { return Pal.Hover; } }
+        static Color Bg { get { return Pal.Header; } }
+        static Color Line { get { return Pal.SlotLine; } }
+        static Color Fg { get { return Pal.Fg; } }
+        static Color Muted { get { return Pal.Muted; } }
 
         float scale = 1f; PointF origin;
         int dragIdx = -1, hoverIdx = -1; bool dragging, resizing; Point dragStart; Rectangle dragOrig; Point mouse;
@@ -781,7 +1441,7 @@ namespace WowTiler
             for (int m = 0; m < Monitors.Count; m++)
             {
                 RectangleF r = ToCtl(Monitors[m]);
-                using (var b = new SolidBrush(Color.FromArgb(38, 38, 38))) g.FillRectangle(b, r);
+                using (var b = new SolidBrush(Pal.Card)) g.FillRectangle(b, r);
                 using (var p = new Pen(Line)) g.DrawRectangle(p, r.X, r.Y, r.Width, r.Height);
                 TextRenderer.DrawText(g, "Monitor " + (m + 1), Font, new Point((int)r.X + 4, (int)r.Y + 2), Muted);
             }
@@ -824,7 +1484,7 @@ namespace WowTiler
                 if (hot) fill = ControlPaint.Light(fill, 0.4f);
                 using (var b = new SolidBrush(fill)) g.FillRectangle(b, r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2);
                 using (var p = new Pen(hot ? Color.White : Bg)) g.DrawRectangle(p, r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2);
-                Color tc = t.IsMain ? Bg : Fg;
+                Color tc = t.IsMain ? Pal.MainInk : Fg;
                 var tr = Rectangle.Round(r); tr.Inflate(-4, -2);
                 string txt = (t.IsMain ? (MainCount > 1 ? "MAIN " + (i + 1) : "MAIN") + "\n" : (i + 1) + "\n") + t.Label;
                 TextRenderer.DrawText(g, txt, Font, tr, tc, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.WordBreak);
@@ -959,15 +1619,14 @@ namespace WowTiler
         {
             DrawMode = TabDrawMode.OwnerDrawFixed;
             SizeMode = TabSizeMode.Fixed;
-            ItemSize = new Size(90, 30);
+            ItemSize = new Size(82, 30);
             Appearance = TabAppearance.Normal;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Color bg = Color.FromArgb(28, 28, 28), card = Color.FromArgb(38, 38, 38), line = Color.FromArgb(0, 0, 0);
-            Color text = Color.FromArgb(230, 230, 230), muted = Color.FromArgb(153, 153, 153), accent = Color.FromArgb(217, 166, 64);
+            Color bg = Pal.Bg, card = Pal.Card, line = Pal.Line, text = Pal.Fg, muted = Pal.Muted, accent = Pal.Main;
             e.Graphics.Clear(bg);
             if (TabCount == 0) return;
             Rectangle page = GetTabRect(0); 
@@ -1003,7 +1662,7 @@ namespace WowTiler
             "Small alts, biggest main",
             "Large alts (at least half the main)" };
 
-        // How many of the leading slots count as "mains" (big, gold, promotion targets).
+        // How many of the leading slots count as "mains" (big, in the main colour, promotion targets).
         int MainCount
         {
             get { return Math.Max(1, Math.Min(cfg.Mains, Math.Max(1, order.Count))); }
@@ -1023,7 +1682,9 @@ namespace WowTiler
         Button raidButton;
         NotifyIcon tray;
         CheckBox startupBox, startMinBox, swapFocusBox;
-        ComboBox swapModBox, altMonitorBox;
+        Drop swapModBox, altMonitorBox;
+        DarkTabs tabs;
+        bool rebuilding;                         // drawing the window again in new colours (see Recolour)
         LayoutPreview preview;
         Label previewHintLabel;
         Button updateButton;
@@ -1053,11 +1714,11 @@ namespace WowTiler
         }
         Button editButton, addSlotButton;
         Button captureButton;       // "Use windows as they are": the desktop's arrangement becomes the custom layout
-        NumericUpDown reserveTop, reserveBottom, reserveLeft, reserveRight;
+        Stepper reserveTop, reserveBottom, reserveLeft, reserveRight;
 
-        NumericUpDown ReserveBox(int value)
+        Stepper ReserveBox(int value)
         {
-            var n = new NumericUpDown { Minimum = 0, Maximum = 2000, Increment = 10, Width = 58, Value = value, Margin = new Padding(0, 0, 6, 0) };
+            var n = new Stepper { Minimum = 0, Maximum = 2000, Increment = 10, Width = 58, Value = value, Margin = new Padding(0, 1, 6, 1) };
             n.ValueChanged += delegate { SettingChanged(); };
             return n;
         }
@@ -1078,10 +1739,10 @@ namespace WowTiler
         bool startHidden;
         bool reallyClose;
 
-        ComboBox sideBox, altPrefBox, aspectBox, monitorBox, methodBox;
+        Drop sideBox, altPrefBox, aspectBox, monitorBox, methodBox;
         Button autoButton;
         string autoChoice = "";                  // what the automatic layout picked last time (for the status bar)
-        NumericUpDown gapBox, mainsBox;
+        Stepper gapBox, mainsBox;
         CheckBox autoBox, borderBox, focusBox, topBox, taskbarBox, raidMinBox;
         TableLayoutPanel clientTable;
         Label statusLabel;
@@ -1092,6 +1753,7 @@ namespace WowTiler
             cfg = Config.Load();
             monitors = SortedScreens();
             startHidden = minimized || cfg.StartMinimized;
+            Pal.Use(cfg.Colors);
             BuildUi();
             BuildTray();
             InstallFocusHook();
@@ -1131,32 +1793,41 @@ namespace WowTiler
 
         // ---------------- UI ----------------
 
-        public const string Version = "1.6.1";
+        public const string Version = "1.7";
         // THE HOUSE LOOK (2026-11-30, Zac: "style the tiler to match more of the multilogger and
-        // zui/readycheck"): MultiLauncher's own palette - flat neutral greys, one-pixel black
-        // lines, a gold title, green for the button that does the thing.
-        static readonly Color Accent = Color.FromArgb(217, 166, 64);     // gold (main slot)
-        static readonly Color AccentDark = Color.FromArgb(140, 105, 38);
-        static readonly Color Bg = Color.FromArgb(28, 28, 28);           // window background
-        static readonly Color Card = Color.FromArgb(38, 38, 38);         // panels
-        static readonly Color Field = Color.FromArgb(42, 42, 42);        // inputs, chips, buttons
-        static readonly Color Line = Color.FromArgb(0, 0, 0);
-        static readonly Color Fg = Color.FromArgb(230, 230, 230);
-        static readonly Color Muted = Color.FromArgb(153, 153, 153);
-        static readonly Color Danger = Color.FromArgb(255, 77, 77);
-        static readonly Color Good = Color.FromArgb(128, 204, 128);
-        static readonly Color Header = Color.FromArgb(24, 24, 24);
-        static readonly Color TitleGold = Color.FromArgb(255, 209, 0);   // the window's title
-        static readonly Color Ready = Color.FromArgb(128, 204, 128);     // the main action's button
-        static readonly Color ReadyInk = Color.FromArgb(28, 28, 28);
-        static readonly Color Rust = Color.FromArgb(255, 153, 51);       // "look at this"
+        // zui/readycheck"; 2026-12-01: "let people choose colors like how the rest of my addons and
+        // stuff work"): the colours live in Pal, where the user's own picks go over the house ones.
+        static Color Accent { get { return Pal.Main; } }       // the main window's slot
+        static Color Bg { get { return Pal.Bg; } }             // window background
+        static Color Card { get { return Pal.Card; } }         // panels
+        static Color Field { get { return Pal.Field; } }       // inputs, chips, buttons
+        static Color Line { get { return Pal.Line; } }
+        static Color Fg { get { return Pal.Fg; } }
+        static Color Muted { get { return Pal.Muted; } }
+        static Color Danger { get { return Pal.Danger; } }
+        static Color Good { get { return Pal.Good; } }
+        static Color Header { get { return Pal.Header; } }
+        static Color TitleGold { get { return Pal.Title; } }   // the window's title
+        static Color Ready { get { return Pal.Ready; } }       // the main action's button
+        static Color ReadyInk { get { return Pal.ReadyInk; } }
+        static Color Rust { get { return Pal.Rust; } }         // "look at this"
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
+        // The title bar in the window's colours (Windows 11; dark or light on Windows 10).
         static void DarkTitleBar(IntPtr h)
         {
-            int on = 1;
-            try { if (DwmSetWindowAttribute(h, 20, ref on, 4) != 0) DwmSetWindowAttribute(h, 19, ref on, 4); } catch (Exception) { }
+            int on = Pal.Bright(Pal.Header) < 128 ? 1 : 0;
+            try
+            {
+                if (DwmSetWindowAttribute(h, 20, ref on, 4) != 0) DwmSetWindowAttribute(h, 19, ref on, 4);
+                int caption = ColorRef(Pal.Header), text = ColorRef(Pal.Fg), border = ColorRef(Pal.Line);
+                DwmSetWindowAttribute(h, 35, ref caption, 4);
+                DwmSetWindowAttribute(h, 36, ref text, 4);
+                DwmSetWindowAttribute(h, 34, ref border, 4);
+            }
+            catch (Exception) { }
         }
+        static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
 
         Label clientHeader;
         Panel statusStrip;
@@ -1167,18 +1838,23 @@ namespace WowTiler
         void BuildUi()
         {
             using (Graphics g = CreateGraphics()) dpiScale = g.DpiY / 96f;
+            Pal.Scale = dpiScale;
             SuspendLayout();
-            AutoScaleDimensions = new SizeF(96F, 96F);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Segoe UI", 9F);
-            Text = "WoW Window Tiler " + Version;
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
+            if (!rebuilding)
+            {
+                // (the window itself is set up once; a change of colours only builds what is in it again)
+                AutoScaleDimensions = new SizeF(96F, 96F);
+                AutoScaleMode = AutoScaleMode.Dpi;
+                Font = new Font("Segoe UI", 9F);
+                Text = "WoW Window Tiler " + Version;
+                try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
+                FormBorderStyle = FormBorderStyle.FixedSingle;
+                MaximizeBox = false;
+                StartPosition = FormStartPosition.CenterScreen;
+                ClientSize = new Size(880, 760);
+            }
             BackColor = Bg;
             ForeColor = Fg;
-            ClientSize = new Size(880, 760);
 
             // ----- header -----
             var header = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Header };
@@ -1212,11 +1888,12 @@ namespace WowTiler
             body.BringToFront();
 
             // --- left: settings card with tabs ---
-            var tabs = new DarkTabs { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 10, 0) };
+            tabs = new DarkTabs { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 10, 0) };
             var tabLayout = new TabPage("Layout") { BackColor = Card, ForeColor = Fg, Padding = new Padding(10) };
             var tabBehavior = new TabPage("Behavior") { BackColor = Card, ForeColor = Fg, Padding = new Padding(10) };
             var tabHotkeys = new TabPage("Hotkeys") { BackColor = Card, ForeColor = Fg, Padding = new Padding(10) };
-            tabs.TabPages.Add(tabLayout); tabs.TabPages.Add(tabBehavior); tabs.TabPages.Add(tabHotkeys);
+            var tabLook = new TabPage("Look") { BackColor = Card, ForeColor = Fg, Padding = new Padding(10) };
+            tabs.TabPages.Add(tabLayout); tabs.TabPages.Add(tabBehavior); tabs.TabPages.Add(tabHotkeys); tabs.TabPages.Add(tabLook);
             body.Controls.Add(tabs, 0, 0);
 
             // Layout tab
@@ -1229,7 +1906,7 @@ namespace WowTiler
             AddRow(grid, ref row, "Main goes", sideBox);
 
             var mainsRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0), WrapContents = false };
-            mainsBox = new NumericUpDown { Minimum = 1, Maximum = 4, Width = 56, Value = Math.Max(1, Math.Min(4, cfg.Mains)) };
+            mainsBox = new Stepper { Minimum = 1, Maximum = 4, Width = 58, Value = Math.Max(1, Math.Min(4, cfg.Mains)), Margin = new Padding(0, 2, 0, 2) };
             mainsBox.ValueChanged += delegate { SettingChanged(); };
             mainsRow.Controls.Add(mainsBox);
             mainsRow.Controls.Add(new Label { Text = "big windows", AutoSize = true, ForeColor = Muted, Margin = new Padding(6, 5, 0, 0) });
@@ -1253,7 +1930,7 @@ namespace WowTiler
             AddRow(grid, ref row, "Alts on", altMonitorBox);
 
             var gapRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0), WrapContents = false };
-            gapBox = new NumericUpDown { Minimum = 0, Maximum = 60, Width = 56, Value = cfg.Gap };
+            gapBox = new Stepper { Minimum = 0, Maximum = 60, Width = 58, Value = cfg.Gap, Margin = new Padding(0, 2, 0, 2) };
             gapBox.ValueChanged += delegate { SettingChanged(); };
             gapRow.Controls.Add(gapBox);
             gapRow.Controls.Add(new Label { Text = "px between windows", AutoSize = true, ForeColor = Muted, Margin = new Padding(6, 5, 0, 0) });
@@ -1268,7 +1945,7 @@ namespace WowTiler
             reserve.Controls.Add(Tiny("bottom"), 2, 0); reserve.Controls.Add(reserveBottom, 3, 0);
             reserve.Controls.Add(Tiny("left"), 0, 1); reserve.Controls.Add(reserveLeft, 1, 1);
             reserve.Controls.Add(Tiny("right"), 2, 1); reserve.Controls.Add(reserveRight, 3, 1);
-            new ToolTip().SetToolTip(reserve, "Pixels to keep free at each screen edge (for a stream overlay, dock, second taskbar...).");
+            Pal.Tip(reserve, "Pixels to keep free at each screen edge (for a stream overlay, dock, second taskbar...).");
             AddRow(grid, ref row, "Keep free", reserve);
 
             taskbarBox = Check("Cover the taskbar", cfg.CoverTaskbar);
@@ -1360,6 +2037,32 @@ namespace WowTiler
             tabHotkeys.Controls.Add(hkHelp); tabHotkeys.Controls.Add(resetRow); tabHotkeys.Controls.Add(hk);
             hkHelp.Dock = DockStyle.Bottom;
 
+            // Look tab: every colour of the window, each one the user's to change
+            var looks = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2 };
+            looks.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+            looks.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bool anyOwn = false;
+            for (int li = 0; li < Pal.Choices.Length; li++)
+            {
+                string key = Pal.Choices[li][0], name = Pal.Choices[li][1];
+                bool mine = Pal.IsOwn(key);
+                anyOwn |= mine;
+                var sw = new Swatch { Colour = Pal.Get(key), Margin = new Padding(0, 4, 0, 4) };
+                sw.Click += delegate { PickColour(key, name); };
+                looks.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                looks.Controls.Add(sw, 0, li);
+                looks.Controls.Add(new Label { Text = name, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = mine ? Fg : Muted, Margin = new Padding(0, 6, 0, 3) }, 1, li);
+            }
+            var stockBtn = Flat("Back to the default colours", Field, Fg, delegate { cfg.Colors.Clear(); Recolour(); });
+            stockBtn.Enabled = anyOwn;
+            stockBtn.Margin = new Padding(0, 10, 0, 0);
+            var stockRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
+            stockRow.Controls.Add(stockBtn);
+            var lookHelp = Note("Click a colour to change it. The window is drawn in it right away, and it is kept with your other settings.");
+            lookHelp.Height = 44;
+            tabLook.Controls.Add(lookHelp); tabLook.Controls.Add(stockRow); tabLook.Controls.Add(looks);
+            lookHelp.Dock = DockStyle.Bottom;
+
             // --- right: clients card ---
             var card = new Panel { Dock = DockStyle.Fill, BackColor = Card, Padding = new Padding(12, 10, 12, 10), Margin = new Padding(0) };
             card.Paint += delegate(object sndr, PaintEventArgs pe)
@@ -1376,6 +2079,7 @@ namespace WowTiler
             tools.Controls.Add(Flat("\u25C0 Prev", Field, Fg, delegate { Rotate(-1); }));
             tools.Controls.Add(Flat("Refresh", Field, Fg, delegate { RefreshClients(false); }));
             tools.Controls.Add(Flat("Fix display mode", Field, Rust, delegate { FixDisplayMode(); }));
+            foreach (Control tb in tools.Controls) { tb.Margin = new Padding(0, 0, 4, 4); tb.Padding = new Padding(6, 3, 6, 3); }   // (all five on one line)
 
             clientTable = new TableLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, ColumnCount = 5, Margin = new Padding(0) };
             clientTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
@@ -1383,6 +2087,7 @@ namespace WowTiler
             clientTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
             clientTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
             clientTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44));
+            Pal.Scrollbars(clientTable);
 
             preview = new LayoutPreview { Dock = DockStyle.Top, Height = S(230), Margin = new Padding(0), Font = new Font("Segoe UI", 8F) };
             preview.SwapRequested += delegate(int a, int b) { SwapSlots(a, b); };
@@ -1400,19 +2105,72 @@ namespace WowTiler
             addSlotButton.Visible = false;
             autoButton = Flat("Back to automatic", Field, Fg, delegate { BackToAutomatic(); });
             captureButton = Flat("Use windows as they are", Field, Fg, delegate { CaptureDesktop(); });
-            new ToolTip().SetToolTip(captureButton, "Move and size your WoW windows on the desktop however you like (next to each other, overlapping,\n"
+            Pal.Tip(captureButton, "Move and size your WoW windows on the desktop however you like (next to each other, overlapping,\n"
                 + "on any monitor), then press this: that arrangement becomes the custom layout and is kept from then on.");
-            new ToolTip().SetToolTip(editButton, "Draw the layout yourself: move and size every slot in the preview, and double-click a slot to make it a main slot.");
+            Pal.Tip(editButton, "Draw the layout yourself: move and size every slot in the preview, and double-click a slot to make it a main slot.");
             editRow.Controls.Add(editButton); editRow.Controls.Add(addSlotButton); editRow.Controls.Add(captureButton); editRow.Controls.Add(autoButton);
             SetEditUi(false);
 
             card.Controls.Add(clientTable); card.Controls.Add(editRow); card.Controls.Add(previewHint); card.Controls.Add(preview); card.Controls.Add(tools); card.Controls.Add(clientHeader);
 
             TopMost = cfg.AlwaysOnTop;
+            // (built again after the window was first shown, the new pieces are still at their
+            // 100% sizes: the display's scale is applied to them here, as it was the first time)
+            if (rebuilding && dpiScale != 1f)
+                foreach (Control c in Controls) c.Scale(new SizeF(dpiScale, dpiScale));
             ResumeLayout(false);
             PerformLayout();
             Darken(this);
-            normalSize = Size;
+            if (!rebuilding) normalSize = Size;
+        }
+
+        // ---------------- your own colours ----------------
+
+        void PickColour(string key, string name)
+        {
+            Color picked;
+            using (var dlg = new ColourDialog(name, Pal.Get(key), Pal.Stock(key), Font))
+            {
+                dlg.HandleCreated += delegate { DarkTitleBar(dlg.Handle); };
+                try { dlg.Icon = Icon; } catch (Exception) { }
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                picked = dlg.Picked;
+            }
+            if (picked.ToArgb() == Pal.Stock(key).ToArgb()) cfg.Colors.Remove(key);      // (the Default button shows that colour)
+            else cfg.Colors[key] = Pal.ToHex(picked);
+            Recolour();
+        }
+
+        // Keep the colours, take them into use and build what is in the window again in them.
+        // Everything the window was showing (the tab, an edit in progress, raid mode, the
+        // status line) is put back as it was.
+        void Recolour()
+        {
+            cfg.Save();
+            Pal.Use(cfg.Colors);
+            bool wasLoading = loading;
+            loading = true; rebuilding = true;
+            try
+            {
+                int tab = tabs.SelectedIndex;
+                bool editing = preview.EditMode, canUpdate = updateButton.Enabled;
+                string status = statusLabel.Text;
+                var old = new List<Control>();
+                foreach (Control c in Controls) old.Add(c);
+                Controls.Clear();
+                foreach (Control c in old) c.Dispose();
+                recorders.Clear();
+                BuildUi();
+                tabs.SelectedIndex = tab;
+                preview.EditMode = editing;
+                SetEditUi(editing);
+                raidButton.Text = raidMode ? "Leave raid mode" : "Raid mode";
+                updateButton.Enabled = canUpdate;
+                RebuildClientList();
+                SetStatus(status);
+                if (IsHandleCreated) DarkTitleBar(Handle);
+            }
+            finally { loading = wasLoading; rebuilding = false; }
         }
 
         void BuildTray()
@@ -1421,7 +2179,7 @@ namespace WowTiler
             try { tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { tray.Icon = SystemIcons.Application; }
             tray.Text = "WoW Window Tiler";
             tray.Visible = true;
-            var menu = new ContextMenuStrip();
+            var menu = new ContextMenuStrip { Renderer = new MenuLook(), ShowImageMargin = false };
             menu.Items.Add("Open", null, delegate { Log.Write("Tray: Open clicked."); BeginInvoke((MethodInvoker)delegate { ShowFromTray(); }); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Apply layout", null, delegate { ApplyLayout(false); });
@@ -1504,7 +2262,7 @@ namespace WowTiler
             autoButton.Visible = custom;
             if (captureButton != null) captureButton.Visible = !editing;
             previewHintLabel.Text = editing
-                ? "Drag = move, gold corner = resize, double-click = main slot or not, right-click = delete. Slots may overlap."
+                ? "Drag = move, corner = resize, double-click = main or not, right-click = delete. Slots may overlap."
                 : custom ? "Custom layout. Drag a client onto another to swap; double-click = make main."
                          : "Automatic layout. Drag a client onto another to swap; double-click = make main.";
             if (sideBox != null) sideBox.Enabled = !custom;        // the solver's options don't apply to hand-drawn slots
@@ -1843,31 +2601,13 @@ namespace WowTiler
         {
             foreach (Control c in root.Controls)
             {
-                if (c is ComboBox)
-                {
-                    var cb = (ComboBox)c; cb.FlatStyle = FlatStyle.Flat; cb.BackColor = Field; cb.ForeColor = Fg;
-                    cb.DrawMode = DrawMode.OwnerDrawFixed; cb.DrawItem += DrawComboItem;
-                }
-                else if (c is NumericUpDown) { c.BackColor = Field; c.ForeColor = Fg; }
-                else if (c is TextBox) { c.BackColor = Field; c.ForeColor = Fg; }
+                if (c is TextBox) { c.BackColor = Field; c.ForeColor = Fg; }
                 else if (c is TrackBar) { c.BackColor = Card; }
                 else if (c is CheckBox) { c.ForeColor = Fg; ((CheckBox)c).FlatStyle = FlatStyle.Standard; }
                 else if (c is TableLayoutPanel || c is FlowLayoutPanel) { c.BackColor = Color.Transparent; }
                 Darken(c);
             }
         }
-
-        static void DrawComboItem(object sender, DrawItemEventArgs e)
-        {
-            var cb = (ComboBox)sender;
-            bool sel = (e.State & DrawItemState.Selected) != 0;
-            using (var b = new SolidBrush(sel ? Field : Field)) e.Graphics.FillRectangle(b, e.Bounds);
-            if (sel) using (var b = new SolidBrush(Color.FromArgb(55, 55, 55))) e.Graphics.FillRectangle(b, e.Bounds);
-            if (e.Index >= 0)
-                TextRenderer.DrawText(e.Graphics, cb.Items[e.Index].ToString(), cb.Font, new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 4, e.Bounds.Height), cb.Enabled ? Fg : Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
-        }
-
-
 
         static string Get(Dictionary<string, string> d, string k) { return d.ContainsKey(k) ? d[k] : "?"; }
 
@@ -1880,9 +2620,9 @@ namespace WowTiler
             return r;
         }
 
-        ComboBox Combo(string[] items, int selected)
+        Drop Combo(string[] items, int selected)
         {
-            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2) };
+            var c = new Drop { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2) };
             c.Items.AddRange(items);
             c.SelectedIndex = Math.Min(selected, items.Length - 1);
             c.SelectedIndexChanged += delegate { SettingChanged(); };
@@ -1900,7 +2640,7 @@ namespace WowTiler
 
         CheckBox Check(string text, bool value)
         {
-            var c = new CheckBox { Text = text, AutoSize = true, Checked = value, Margin = new Padding(0, 3, 0, 3) };
+            var c = new Tick { Text = text, AutoSize = true, Checked = value, Margin = new Padding(0, 3, 0, 3) };
             c.CheckedChanged += delegate { SettingChanged(); };
             return c;
         }
@@ -1918,13 +2658,8 @@ namespace WowTiler
 
         static Button Flat(string text, Color back, Color fore, EventHandler onClick)
         {
-            var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = back, ForeColor = fore,
-                Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 6, 0), Cursor = Cursors.Hand, UseVisualStyleBackColor = false };
-            b.FlatAppearance.BorderSize = 1;
-            b.FlatAppearance.BorderColor = Line;
-            b.FlatAppearance.MouseOverBackColor = ControlPaint.Light(back, 0.15f);
-            b.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(back, 0.1f);
-            b.EnabledChanged += delegate { b.ForeColor = b.Enabled ? fore : Muted; };
+            var b = new FlatBtn { Text = text, AutoSize = true, BackColor = back, ForeColor = fore,
+                Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 6, 0), Cursor = Cursors.Hand };
             if (onClick != null) b.Click += onClick;
             return b;
         }
@@ -1975,6 +2710,7 @@ namespace WowTiler
                 clientTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 clientTable.Controls.Add(none, 0, 0); clientTable.SetColumnSpan(none, 5);
                 clientTable.ResumeLayout(true);
+                UpdatePreview();        // (with nothing running the preview still shows the monitor and where the slots will be)
                 return;
             }
 
@@ -2016,7 +2752,7 @@ namespace WowTiler
                 else { st = "PID " + w.Pid; sc = Muted; }
                 if (w.Ignored) { st = "not tiled"; sc = Muted; }
                 var status = new Label { Text = st, AutoSize = false, Width = S(144), Height = S(26), TextAlign = ContentAlignment.MiddleLeft, ForeColor = sc, Margin = new Padding(0, S(4), S(4), S(4)) };
-                new ToolTip().SetToolTip(status, "PID " + w.Pid + (w.ExeDir.Length > 0 ? "\n" + w.ExeDir : ""));
+                Pal.Tip(status, "PID " + w.Pid + (w.ExeDir.Length > 0 ? "\n" + w.ExeDir : ""));
                 clientTable.Controls.Add(status, 2, r);
 
                 var btn = Flat(isMain ? "current" : "Make main", isMain ? Card : Field, isMain ? Muted : Fg, null);
@@ -2024,8 +2760,8 @@ namespace WowTiler
                 btn.Click += delegate(object sndr, EventArgs e) { MakeMain((IntPtr)((Button)sndr).Tag); };
                 clientTable.Controls.Add(btn, 3, r);
 
-                var tile = new CheckBox { Checked = !w.Ignored, Tag = w.Hwnd, AutoSize = true, Margin = new Padding(S(14), S(8), 0, 0) };
-                new ToolTip().SetToolTip(tile, "Untick to leave this client where it is (it won't be moved or resized).");
+                var tile = new Tick { Checked = !w.Ignored, Tag = w.Hwnd, AutoSize = true, Margin = new Padding(S(14), S(8), 0, 0) };
+                Pal.Tip(tile, "Untick to leave this client where it is (it won't be moved or resized).");
                 tile.CheckedChanged += delegate(object sndr, EventArgs e) { var c = (CheckBox)sndr; SetIgnored((IntPtr)c.Tag, !c.Checked); };
                 clientTable.Controls.Add(tile, 4, r);
             }

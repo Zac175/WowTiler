@@ -1,3 +1,14 @@
+# WowTiler 1.7
+
+**Your own colours**
+
+- **Look tab.** Every colour of the window is yours to change: click one, pick, and the window is drawn in it right away. One button puts the defaults back.
+- **One style everywhere.** Tick boxes, number boxes, choice lists, hints and the tray menu wear the same flat look as the rest of the window.
+- The main window's slot is green, like the icon. It is one of the colours you can change.
+- With no clients running, the preview shows where the windows will go.
+
+If you have 1.1-1.6, the app will offer this update on its next start.
+
 # WowTiler 1.6.1
 
 **New icon**

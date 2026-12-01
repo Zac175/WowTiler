@@ -1,4 +1,4 @@
-WoW Window Tiler 1.6.1
+WoW Window Tiler 1.7
 ====================
 
 Tiles your World of Warcraft clients on one monitor (or two) - 16:9, ultrawide
@@ -112,6 +112,14 @@ BEHAVIOR TAB
   Start with Windows (shortcut in your Startup folder; starts in the tray),
   Start minimized to the tray, resize method (leave on the default),
   Check for updates.
+
+LOOK TAB
+--------
+Every colour of the window is yours to change. Click a colour, drag in the
+square and the strip (or type its code), press Use: the window is drawn in it
+right away. "Default" in the picker shows that colour's own value again, and
+"Back to the default colours" on the tab puts them all back. Your colours are
+kept in WowTiler.ini with the other settings.
 
 TRAY
 ----
