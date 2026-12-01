@@ -1131,7 +1131,7 @@ namespace WowTiler
 
         // ---------------- UI ----------------
 
-        public const string Version = "1.6";
+        public const string Version = "1.6.1";
         // THE HOUSE LOOK (2026-11-30, Zac: "style the tiler to match more of the multilogger and
         // zui/readycheck"): MultiLauncher's own palette - flat neutral greys, one-pixel black
         // lines, a gold title, green for the button that does the thing.

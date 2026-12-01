@@ -1,4 +1,4 @@
-WoW Window Tiler 1.6
+WoW Window Tiler 1.6.1
 ====================
 
 Tiles your World of Warcraft clients on one monitor (or two) - 16:9, ultrawide

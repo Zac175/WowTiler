@@ -1,3 +1,9 @@
+# WowTiler 1.6.1
+
+**New icon**
+
+- The app's icon and its tray icon are in the new look too: the main window's tile is green, not yellow.
+
 # WowTiler 1.6
 
 **Your own arrangement, straight from the desktop**
