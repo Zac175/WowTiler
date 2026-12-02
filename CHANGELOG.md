@@ -1,3 +1,12 @@
+# WowTiler 1.8
+
+**Icons**
+
+- Buttons, tabs, the client rows and the tray menu have icons now.
+- Refresh is an icon on its own, so the tool buttons fit one line.
+
+If you have 1.1-1.7, the app will offer this update on its next start.
+
 # WowTiler 1.7
 
 **Your own colours**

@@ -1,4 +1,4 @@
-WoW Window Tiler 1.7
+WoW Window Tiler 1.8
 ====================
 
 Tiles your World of Warcraft clients on one monitor (or two) - 16:9, ultrawide
@@ -137,3 +137,9 @@ does it on demand. By hand: drop a new build next to the exe as
 REBUILDING
 ----------
 Edit WowTiler.cs, double-click build.bat (exit the tiler first).
+
+CREDITS
+-------
+The pictures on the buttons are Fluent UI System Icons, (c) Microsoft
+Corporation, used under the MIT licence:
+https://github.com/microsoft/fluentui-system-icons
