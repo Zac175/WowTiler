@@ -1,4 +1,4 @@
-WoW Window Tiler 1.8
+WoW Window Tiler 1.9
 ====================
 
 Tiles your World of Warcraft clients on one monitor (or two) - 16:9, ultrawide
@@ -53,6 +53,13 @@ remembered and reapplied next session in login order.
 
 Untick "TILE" next to a client to leave it alone - it will not be moved or
 resized (handy for a raid client on another monitor).
+
+Each client row also has: a pin (that client is always a main, every
+session), Make main, minimize / bring back (a client minimized from here keeps
+its slot and stays down when the layout is applied) and close (asks first;
+the question can be turned off on the Behavior tab). "Minimize all" and
+"Close all" sit at the top of the list. Tick "Show the clients" under the
+preview to see each window's live picture in its slot.
 
 RAID MODE
 ---------

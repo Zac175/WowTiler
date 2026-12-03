@@ -1,3 +1,15 @@
+# WowTiler 1.9
+
+**Minimize, close and pin**
+
+- Each client row has buttons to minimize it or bring it back, and to close it (it asks first; you can turn the question off on the Behavior tab). A client you minimize from here keeps its slot and stays down when the layout is applied.
+- "Minimize all" and "Close all" at the top of the list.
+- Pin a client to make it always a main, every session.
+- "Show the clients": the preview can show each window's live picture.
+- Sharper icons, in colour.
+
+If you have 1.1-1.8, the app will offer this update on its next start.
+
 # WowTiler 1.8
 
 **Icons**
