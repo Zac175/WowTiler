@@ -1,5 +1,5 @@
-WoW Window Tiler 1.9
-====================
+WoW Window Tiler 1.10
+=====================
 
 Tiles your World of Warcraft clients on one monitor (or two) - 16:9, ultrawide
 or super-ultrawide - keeps every window 16:9, and swaps any client into the
@@ -83,6 +83,12 @@ every window at the chosen aspect. You only say what you want:
                         Bottom      alts above
   Mains               how many big windows (1-4). Promoting an alt replaces
                       the main promoted longest ago.
+  Mains sit           with two or more mains:
+                        Automatic             the biggest windows; side by
+                                              side when both ways are the
+                                              same size
+                        Side by side          next to each other
+                        On top of each other  one above the other
   Alt size            Balanced                  good main, alts still usable
                       Small alts, biggest main  the main gets all it can
                       Large alts                alts at least half the main

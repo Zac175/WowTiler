@@ -1,3 +1,14 @@
+# WowTiler 1.10
+
+**Mains side by side**
+
+- Two or more mains with nothing else on the screen sit next to each other when that is as big as stacking them. Two 16:9 clients on a 16:9 monitor used to be stacked in the middle.
+- "Mains sit" on the Layout tab: Automatic, Side by side, or On top of each other. It holds with alts open too.
+- Closing WowTiler and starting it again with borderless clients could leave them a little blurry and stretched. They are redrawn at the right size now.
+- The log notes each client's window and picture size whenever the layout changes.
+
+If you have 1.1-1.9, the app will offer this update on its next start.
+
 # WowTiler 1.9
 
 **Minimize, close and pin**

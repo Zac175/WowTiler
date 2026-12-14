@@ -205,6 +205,26 @@ namespace WowTiler
                 SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
 
+        // The size of the picture inside a window (its client area), or false.
+        public static bool TryGetClientSize(IntPtr h, out Size size)
+        {
+            RECT c;
+            if (!GetClientRect(h, out c)) { size = Size.Empty; return false; }
+            size = new Size(c.Right - c.Left, c.Bottom - c.Top);
+            return true;
+        }
+
+        // One pixel smaller, then back: a real change of size, for a window whose frame changed
+        // while its own size stayed (WoW only looks at its picture size again on one).
+        public static void Resettle(IntPtr h)
+        {
+            Rectangle r;
+            if (!TryGetWindowRect(h, out r) || r.Width < 3 || r.Height < 3) return;
+            Move(h, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1));
+            System.Threading.Thread.Sleep(60);
+            Move(h, r);
+        }
+
         // Make Windows give us real pixels on scaled (125%/150%) displays.
         public static void EnableDpiAwareness()
         {
@@ -433,6 +453,7 @@ namespace WowTiler
         public string Layout = "auto";          // auto (solved for you) | custom (slots drawn in the preview)
         public string MainSide = "auto";        // where the main(s) go: auto | left | right | top | bottom
         public string AltPref = "balanced";     // alt size preference: balanced | small | large
+        public string MainsArrange = "auto";    // several mains: auto (the biggest windows; side by side when both ways are the same size) | row | column
         public string Aspect = "16:9";          // 16:9 | 16:10 | 21:9 | 4:3 | free
         public int Monitor = 0;
         public int Mains = 1;                   // how many big slots
@@ -491,6 +512,7 @@ namespace WowTiler
                         case "layout": c.Layout = val.ToLowerInvariant(); break;
                         case "main_side": c.MainSide = val.ToLowerInvariant(); c.sideRead = true; break;
                         case "alt_pref": c.AltPref = val.ToLowerInvariant(); break;
+                        case "mains_arrange": c.MainsArrange = val.ToLowerInvariant(); break;
                         case "aspect": c.Aspect = val; break;
                         case "monitor": if (int.TryParse(val, out n)) c.Monitor = n; break;
                         case "mains": if (int.TryParse(val, out n)) c.Mains = Math.Max(1, Math.Min(4, n)); break;
@@ -561,6 +583,7 @@ namespace WowTiler
             }
             if (Array.IndexOf(new[] { "auto", "left", "right", "top", "bottom" }, MainSide) < 0) MainSide = "auto";
             if (Array.IndexOf(new[] { "balanced", "small", "large" }, AltPref) < 0) AltPref = "balanced";
+            if (Array.IndexOf(new[] { "auto", "row", "column" }, MainsArrange) < 0) MainsArrange = "auto";
         }
 
         public void Save()
@@ -572,6 +595,7 @@ namespace WowTiler
                 sb.AppendLine("layout=" + Layout);
                 sb.AppendLine("main_side=" + MainSide);
                 sb.AppendLine("alt_pref=" + AltPref);
+                sb.AppendLine("mains_arrange=" + MainsArrange);
                 sb.AppendLine("aspect=" + Aspect);
                 sb.AppendLine("monitor=" + Monitor);
                 sb.AppendLine("mains=" + Mains);
@@ -1986,6 +2010,11 @@ namespace WowTiler
             "Right  (alts on the left)",
             "Top  (alts below)",
             "Bottom  (alts above)" };
+        static readonly string[] ArrangeKeys = { "auto", "row", "column" };
+        static readonly string[] ArrangeNames = {
+            "Automatic (biggest windows)",
+            "Side by side",
+            "On top of each other" };
         static readonly string[] AltPrefKeys = { "balanced", "small", "large" };
         static readonly string[] AltPrefNames = {
             "Balanced (recommended)",
@@ -2069,9 +2098,10 @@ namespace WowTiler
         bool startHidden;
         bool reallyClose;
 
-        Drop sideBox, altPrefBox, aspectBox, monitorBox, methodBox;
+        Drop sideBox, altPrefBox, arrangeBox, aspectBox, monitorBox, methodBox;
         Button autoButton;
         string autoChoice = "";                  // what the automatic layout picked last time (for the status bar)
+        string lastTileNote = "";                // the last placement line written to the log
         Stepper gapBox, mainsBox;
         CheckBox autoBox, borderBox, focusBox, topBox, taskbarBox, raidMinBox;
         TableLayoutPanel clientTable;
@@ -2123,7 +2153,7 @@ namespace WowTiler
 
         // ---------------- UI ----------------
 
-        public const string Version = "1.9";
+        public const string Version = "1.10";
         // THE HOUSE LOOK (2026-11-30, Zac: "style the tiler to match more of the multilogger and
         // zui/readycheck"; 2026-12-01: "let people choose colors like how the rest of my addons and
         // stuff work"): the colours live in Pal, where the user's own picks go over the house ones.
@@ -2242,6 +2272,11 @@ namespace WowTiler
             mainsRow.Controls.Add(mainsBox);
             mainsRow.Controls.Add(new Label { Text = "big windows", AutoSize = true, ForeColor = Muted, Margin = new Padding(6, 5, 0, 0) });
             AddRow(grid, ref row, "Mains", mainsRow);
+
+            arrangeBox = Combo(ArrangeNames, Math.Max(0, Array.IndexOf(ArrangeKeys, cfg.MainsArrange)));
+            Pal.Tip(arrangeBox, "With two or more mains: next to each other, on top of each other, or whichever gives the biggest windows (side by side when both are the same size).");
+            arrangeBox.Enabled = cfg.Layout != "custom" && cfg.Mains > 1;
+            AddRow(grid, ref row, "Mains sit", arrangeBox);
 
             altPrefBox = Combo(AltPrefNames, Math.Max(0, Array.IndexOf(AltPrefKeys, cfg.AltPref)));
             AddRow(grid, ref row, "Alt size", altPrefBox);
@@ -2800,6 +2835,7 @@ namespace WowTiler
                          : "Automatic layout. Drag a client onto another to swap; double-click = make main.";
             if (sideBox != null) sideBox.Enabled = !custom;        // the solver's options don't apply to hand-drawn slots
             if (altPrefBox != null) altPrefBox.Enabled = !custom;
+            if (arrangeBox != null) arrangeBox.Enabled = !custom && cfg.Mains > 1;
         }
 
         void BackToAutomatic()
@@ -3370,10 +3406,12 @@ namespace WowTiler
             if (loading) return;
             cfg.MainSide = SideKeys[Math.Max(0, sideBox.SelectedIndex)];
             cfg.AltPref = AltPrefKeys[Math.Max(0, altPrefBox.SelectedIndex)];
+            cfg.MainsArrange = ArrangeKeys[Math.Max(0, arrangeBox.SelectedIndex)];
             cfg.Aspect = AspectKeys[Math.Max(0, aspectBox.SelectedIndex)];
             cfg.Monitor = Math.Max(0, monitorBox.SelectedIndex);
             cfg.Gap = (int)gapBox.Value;
             cfg.Mains = (int)mainsBox.Value;
+            arrangeBox.Enabled = cfg.Layout != "custom" && cfg.Mains > 1;      // one main has nothing to arrange
             cfg.AutoApply = autoBox.Checked;
             cfg.Borderless = borderBox.Checked;
             cfg.FocusOnSwap = focusBox.Checked;
@@ -3448,13 +3486,13 @@ namespace WowTiler
                 Rectangle mainArea = Area(), altArea = MonitorArea(cfg.AltMonitor);
                 mainArea = new Rectangle(mainArea.X + g, mainArea.Y + g, mainArea.Width - 2 * g, mainArea.Height - 2 * g);
                 altArea = new Rectangle(altArea.X + g, altArea.Y + g, altArea.Width - 2 * g, altArea.Height - 2 * g);
-                var l = aspect > 0 ? PackCells(mainArea, m, aspect, g, 0, 0) : PackFree(mainArea, m, g);
+                var l = MainCells(mainArea, m, aspect, g, cfg.MainsArrange);
                 l.AddRange(aspect > 0 ? PackCells(altArea, n - m, aspect, g, 0, 0) : PackFree(altArea, n - m, g));
                 autoChoice = "alts on monitor " + (cfg.AltMonitor + 1);
                 return l;
             }
             string choice;
-            List<Rectangle> slots = AutoLayout(n, Area(), cfg.Mains, aspect, cfg.Gap, cfg.MainSide, cfg.AltPref, out choice);
+            List<Rectangle> slots = AutoLayout(n, Area(), cfg.Mains, aspect, cfg.Gap, cfg.MainSide, cfg.AltPref, cfg.MainsArrange, out choice);
             autoChoice = choice;
             return slots;
         }
@@ -3525,15 +3563,29 @@ namespace WowTiler
         // Pack k aspect-ratio cells into `region` as a grid. anchorX/anchorY: -1 = start, 0 = center, 1 = end.
         static List<Rectangle> PackCells(Rectangle region, int k, double aspect, int gap, int anchorX, int anchorY)
         {
+            return PackCells(region, k, aspect, gap, anchorX, anchorY, 0);
+        }
+
+        // forceCols > 0: that many columns (at most k), whatever fits best otherwise.
+        static List<Rectangle> PackCells(Rectangle region, int k, double aspect, int gap, int anchorX, int anchorY, int forceCols)
+        {
             var rects = new List<Rectangle>();
             if (k <= 0 || region.Width <= 0 || region.Height <= 0) return rects;
             int cols, rows, cw, ch;
             if (aspect <= 0)
             {
-                cols = (int)Math.Ceiling(Math.Sqrt(k));
+                cols = forceCols > 0 ? Math.Min(forceCols, k) : (int)Math.Ceiling(Math.Sqrt(k));
                 rows = (int)Math.Ceiling(k / (double)cols);
                 cw = (region.Width - gap * (cols - 1)) / cols;
                 ch = (region.Height - gap * (rows - 1)) / rows;
+            }
+            else if (forceCols > 0)
+            {
+                cols = Math.Min(forceCols, k);
+                rows = (int)Math.Ceiling(k / (double)cols);
+                double w = Math.Max(0, Math.Min((region.Width - gap * (cols - 1)) / (double)cols,
+                                                (region.Height - gap * (rows - 1)) / (double)rows * aspect));
+                cw = (int)w; ch = (int)(w / aspect);
             }
             else
             {
@@ -3550,6 +3602,41 @@ namespace WowTiler
             return rects;
         }
 
+        // How many columns `m` mains with nothing else on the screen get. "row": all next to
+        // each other; "column": all on top of each other; "auto": whichever gives the biggest
+        // windows - and when two counts give the same size (two 16:9 windows on a 16:9 screen
+        // are as big stacked as side by side) the one with MORE columns, so they sit next to
+        // each other. (BestCellWidth keeps the fewest columns on a tie; it is the alts' grid.)
+        static int MainColumns(int regionW, int regionH, int m, double aspect, int gap, string arrange)
+        {
+            if (m <= 1) return 1;
+            if (arrange == "row") return m;
+            if (arrange == "column") return 1;
+            int best = 1; double bestW = -1;
+            for (int c = 1; c <= m; c++)
+            {
+                int r = (m + c - 1) / c;
+                double w = Math.Min((regionW - gap * (c - 1)) / (double)c, (regionH - gap * (r - 1)) / (double)r * aspect);
+                if (w > bestW + 0.5 || Math.Abs(w - bestW) <= 0.5) { if (w > bestW) bestW = w; best = c; }
+            }
+            return best;
+        }
+
+        // The mains alone in `region` (no alts there), arranged as asked.
+        static List<Rectangle> MainCells(Rectangle region, int m, double aspect, int gap, string arrange)
+        {
+            if (aspect > 0)
+                return PackCells(region, m, aspect, gap, 0, 0, MainColumns(region.Width, region.Height, m, aspect, gap, arrange));
+            return PackFree(region, m, gap, arrange == "row" ? m : arrange == "column" ? 1 : 0);
+        }
+
+        // May `m` mains be laid out in `cm` columns under this arrangement? (rows = ceil(m / cm))
+        static bool MainColsAllowed(int cm, int m, string arrange)
+        {
+            if (m <= 1 || arrange == "auto" || arrange == null) return true;
+            return arrange == "row" ? cm >= m : cm == 1;
+        }
+
         // Lay out `m` mains and `k` alts, all at `aspect`. Candidates:
         //   (a) two bands: mains on top (or left), alts flush against them in the rest;
         //   (b) a mains grid with empty cells, alts packed into the hole.
@@ -3557,7 +3644,7 @@ namespace WowTiler
         // the least empty screen wins. Alts are never larger than mains and never smaller than
         // `minRatio` of a main's width; `lambda` adds a cost for alts under half a main, which
         // is how "balanced" trades a little empty space for bigger alts.
-        static List<Rectangle> SolveBands(Rectangle area, int m, int k, double aspect, int gap, bool top, double minRatio, double lambda)
+        static List<Rectangle> SolveBands(Rectangle area, int m, int k, double aspect, int gap, bool top, double minRatio, double lambda, string arrange)
         {
             int W = area.Width, H = area.Height;
             double minAltAbs = Math.Min(W, H * 16.0 / 9.0) / 8.0;   // relative to a 16:9 "view", so ultrawides don't inflate it
@@ -3569,6 +3656,7 @@ namespace WowTiler
             // (a) bands
             for (int cm = 1; cm <= m; cm++)
             {
+                if (!MainColsAllowed(cm, m, arrange)) continue;
                 int rm = (m + cm - 1) / cm;
                 double mwMax = Math.Min((W - gap * (cm - 1)) / (double)cm, (H - gap * (rm - 1)) / (double)rm * aspect);
                 if (mwMax <= 0) continue;
@@ -3599,6 +3687,7 @@ namespace WowTiler
             // (b) grid with a hole for the alts
             for (int cm = 1; cm <= m + 1; cm++)
             {
+                if (!MainColsAllowed(cm, m, arrange)) continue;
                 int rm = (m + cm - 1) / cm;
                 int holes = cm * rm - m;
                 if (holes <= 0) continue;
@@ -3628,6 +3717,9 @@ namespace WowTiler
                 }
             }
 
+            // (an arrangement asked for that leaves the alts no room on this side: nothing - the
+            // caller tries the other side, and the solver's own choice when no side has room)
+            if (best == null && arrange != "auto" && arrange != null) return null;
             if (best == null) best = PackCells(area, m + k, aspect, gap, 0, 0);
             return best;
         }
@@ -3677,11 +3769,18 @@ namespace WowTiler
         // that keeps the cells closest to 16:9.
         static List<Rectangle> PackFree(Rectangle region, int k, int gap)
         {
+            return PackFree(region, k, gap, 0);
+        }
+
+        // forceCols > 0: that many columns (at most k).
+        static List<Rectangle> PackFree(Rectangle region, int k, int gap, int forceCols)
+        {
             var rects = new List<Rectangle>();
             if (k <= 0 || region.Width <= 0 || region.Height <= 0) return rects;
             int cols = 1; double bestDiff = double.MaxValue;
             for (int c = 1; c <= k; c++)
             {
+                if (forceCols > 0 && c != Math.Min(forceCols, k)) continue;
                 int r = (k + c - 1) / c;
                 double cw = (region.Width - gap * (c - 1)) / (double)c, ch = (region.Height - gap * (r - 1)) / (double)r;
                 if (cw <= 0 || ch <= 0) continue;
@@ -3730,6 +3829,15 @@ namespace WowTiler
             return cost;
         }
 
+        // Only mains on the screen: what the status line calls it. cols 0 = not worked out.
+        static string MainsOnlyName(int m, string arrange, int cols)
+        {
+            if (m <= 1) return "single window";
+            if (cols >= m || arrange == "row") return "mains side by side";
+            if (cols == 1 || arrange == "column") return "mains on top of each other";
+            return "grid";
+        }
+
         static string DescribeLayout(bool lshape, string side, int m)
         {
             string mainWord = m > 1 ? "mains" : "main";
@@ -3751,7 +3859,14 @@ namespace WowTiler
         //            empty space; alts may be as small as a fifth of a main), "large" (alts at
         //            least half a main).
         // May return more than n rects: the extras are free slots the next client would take.
+        //   arrange: how several mains sit - "auto", "row" (side by side) or "column" (on top of
+        //            each other). See MainColumns.
         internal static List<Rectangle> AutoLayout(int n, Rectangle area, int mains, double aspect, int gap, string side, string altPref, out string chosen)
+        {
+            return AutoLayout(n, area, mains, aspect, gap, side, altPref, "auto", out chosen);
+        }
+
+        internal static List<Rectangle> AutoLayout(int n, Rectangle area, int mains, double aspect, int gap, string side, string altPref, string arrange, out string chosen)
         {
             chosen = "";
             if (n <= 0) return new List<Rectangle>();
@@ -3763,7 +3878,7 @@ namespace WowTiler
             if (aspect <= 0)
             {
                 // Free aspect: nothing to solve - split the screen and fill both parts.
-                if (k == 0) { chosen = "grid"; return PackFree(area, m, gap); }
+                if (k == 0) { chosen = MainsOnlyName(m, arrange, 0); return MainCells(area, m, aspect, gap, arrange); }
                 double frac = altPref == "small" ? 0.78 : altPref == "large" ? 0.5 : 0.66;
                 string fs = side == "auto" ? (area.Width >= area.Height ? "left" : "top") : side;
                 Rectangle big, small;
@@ -3779,7 +3894,7 @@ namespace WowTiler
                     big = new Rectangle(area.X, area.Y, bw - gap / 2, area.Height);
                     small = new Rectangle(area.X + bw + gap / 2, area.Y, area.Width - bw - gap / 2, area.Height);
                 }
-                List<Rectangle> free = PackFree(big, m, gap);
+                List<Rectangle> free = MainCells(big, m, aspect, gap, arrange);
                 free.AddRange(PackFree(small, k, gap));
                 if (fs == "right") MirrorX(free, area);
                 if (fs == "bottom") MirrorY(free, area);
@@ -3787,22 +3902,32 @@ namespace WowTiler
                 return free;
             }
 
-            if (k == 0) { chosen = m == 1 ? "single window" : "grid"; return PackCells(area, m, aspect, gap, 0, 0); }
+            if (k == 0)
+            {
+                chosen = MainsOnlyName(m, arrange, MainColumns(area.Width, area.Height, m, aspect, gap, arrange));
+                return MainCells(area, m, aspect, gap, arrange);
+            }
 
             // Automatic: on a tie, one main sits on the left; several mains sit side by side on top.
             string[] sides = side != "auto" ? new[] { side } : m == 1 ? new[] { "left", "top" } : new[] { "top", "left" };
             List<Rectangle> best = null; double bestScore = double.MaxValue; string bestSide = "left";
-            foreach (string s in sides)
+            // (the mains as asked first; when that leaves the alts no room anywhere, the solver's own choice)
+            for (int attempt = 0; attempt < 2 && best == null; attempt++)
             {
-                bool top = s == "top" || s == "bottom";
-                for (int kind = 0; kind < 2; kind++)
+                string arr = attempt == 0 ? arrange : "auto";
+                if (attempt == 1 && (arrange == "auto" || arrange == null)) break;
+                foreach (string s in sides)
                 {
-                    if (kind == 1 && m != 1) continue;                         // the L only makes sense around one main
-                    List<Rectangle> r = kind == 0 ? SolveBands(area, m, k, aspect, gap, top, minRatio, lambda)
-                                                  : LShape(area, k, aspect, gap);
-                    if (r == null || r.Count < n) continue;
-                    double score = LayoutScore(r, m, n, area, minRatio, lambda);
-                    if (score < bestScore - 1) { bestScore = score; best = r; bestSide = s; chosen = DescribeLayout(kind == 1, s, m); }
+                    bool top = s == "top" || s == "bottom";
+                    for (int kind = 0; kind < 2; kind++)
+                    {
+                        if (kind == 1 && m != 1) continue;                         // the L only makes sense around one main
+                        List<Rectangle> r = kind == 0 ? SolveBands(area, m, k, aspect, gap, top, minRatio, lambda, arr)
+                                                      : LShape(area, k, aspect, gap);
+                        if (r == null || r.Count < n) continue;
+                        double score = LayoutScore(r, m, n, area, minRatio, lambda);
+                        if (score < bestScore - 1) { bestScore = score; best = r; bestSide = s; chosen = DescribeLayout(kind == 1, s, m); }
+                    }
                 }
             }
             if (best == null) { chosen = "grid"; return PackCells(area, n, aspect, gap, 0, 0); }
@@ -3883,8 +4008,19 @@ namespace WowTiler
                     w.Parked = false;
                 }
                 if (Native.IsIconic(w.Hwnd) || Native.IsZoomed(w.Hwnd)) Native.ShowWindow(w.Hwnd, Native.SW_RESTORE);
-                if (w.SetBorderless(cfg.Borderless)) Native.CommitFrame(w.Hwnd);
+                bool frameChanged = w.SetBorderless(cfg.Borderless);
+                if (frameChanged) Native.CommitFrame(w.Hwnd);
                 Rectangle target = rects[i];
+                // A title bar taken off (or put back) changes the size of the picture inside the
+                // window while the window's own size may stay just as it was - a client already
+                // in its slot, after WowTiler was closed and started again. WoW then goes on
+                // drawing at the old picture size, stretched to fit: a little blurry, the aspect a
+                // little off. A real change of size makes it look again: one pixel short first.
+                if (frameChanged && target.Width > 2 && target.Height > 2)
+                {
+                    Native.Place(w.Hwnd, new Rectangle(target.X, target.Y, target.Width - 1, target.Height - 1), cfg.ResizeMethod);
+                    System.Threading.Thread.Sleep(60);
+                }
                 Native.Place(w.Hwnd, target, cfg.ResizeMethod);
                 placed[w.Hwnd] = target;
             }
@@ -3903,6 +4039,24 @@ namespace WowTiler
             WowWindow main = known[order[0]];
             lastTiled = DateTime.Now;
             Rectangle scr = Area();
+            // For the log: what each window was given and what it reports back (its own size and
+            // the size of the picture inside it). Written only when it differs from the last time.
+            try
+            {
+                var note = new StringBuilder();
+                note.Append("Tiled " + order.Count + " [" + choice + "] area " + scr.Width + "x" + scr.Height + " at " + scr.X + "," + scr.Y);
+                foreach (IntPtr h in order)
+                {
+                    Rectangle want, got; Size inside;
+                    if (!placed.TryGetValue(h, out want)) continue;
+                    note.Append(" | " + known[h].Label + ": asked " + want.Width + "x" + want.Height + " at " + want.X + "," + want.Y);
+                    if (Native.TryGetWindowRect(h, out got)) note.Append(", window " + got.Width + "x" + got.Height + " at " + got.X + "," + got.Y);
+                    if (Native.TryGetClientSize(h, out inside)) note.Append(", picture " + inside.Width + "x" + inside.Height);
+                }
+                string line = note.ToString();
+                if (line != lastTileNote) { lastTileNote = line; Log.Write(line); }
+            }
+            catch (Exception) { }
             string autoNote = choice.Length > 0 ? "  [" + choice + "]" : "";
             int fsCount = 0;
             foreach (IntPtr h in order) if (known[h].NeedsFix) fsCount++;
@@ -4159,9 +4313,12 @@ namespace WowTiler
             foreach (WowWindow w in known.Values)
             {
                 if (updating || !w.HasOrigStyle || !Native.IsWindow(w.Hwnd)) continue;
-                w.SetBorderless(false);
+                if (!w.SetBorderless(false)) continue;
                 Native.SetWindowPos(w.Hwnd, IntPtr.Zero, 0, 0, 0, 0,
                     Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+                // (the picture inside just shrank by the title bar: have WoW draw at that size,
+                // not stretch the old one - see ApplyLayout)
+                Native.Resettle(w.Hwnd);
             }
             base.OnFormClosing(e);
         }
